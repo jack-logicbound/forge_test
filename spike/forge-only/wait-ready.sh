@@ -16,7 +16,9 @@ for i in $(seq 1 120); do # up to 30 minutes
   event="$(get /events | jq -r '.data[0].id // empty')"
   if [ -n "$event" ]; then
     log="$(get "/events/$event/output" | jq -r '.data.attributes.output // empty')"
-    if grep -qE 'Unable to locate package php|is not signed|NO_PUBKEY' <<<"$log"; then
+    # Only the definitive failure: Forge's log can show NO_PUBKEY / "is not signed" warnings for
+    # packages.sury.org before PHP installs. Stopping on those could abandon a server that recovers.
+    if grep -qE 'Unable to locate package php' <<<"$log"; then
       echo "Forge provisioning failed. Relevant lines from its log:" >&2
       grep -E 'NO_PUBKEY|is not signed|Unable to locate package' <<<"$log" | sort -u | head -20 >&2
       exit 1
