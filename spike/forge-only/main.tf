@@ -47,9 +47,14 @@ variable "size" {
 }
 
 variable "repository" {
-  description = "Public Laravel repo for the test site."
+  description = "Laravel repo for the test site. Use one Forge's GitHub connection administers (e.g. your fork of laravel/laravel): site updates and push-to-deploy return HTTP 500 for repos Forge can't add a webhook to."
   type        = string
   default     = "laravel/laravel"
+}
+
+variable "branch" {
+  type    = string
+  default = "12.x"
 }
 
 variable "push_to_deploy" {
@@ -128,10 +133,13 @@ resource "laravelforge_sites" "spike" {
   # Required by Forge for custom domains (not marked required in its spec).
   www_redirect_type         = "none" # from-www | to-www | none
   allow_wildcard_subdomains = "false"
+  # Forge recorded API-created sites as app_type "Custom" and served the repo root, so /up
+  # returned "No input file specified." Set Laravel's public directory explicitly.
+  web_directory = "/public"
 
   source_control_provider       = "github"
   repository                    = var.repository
-  branch                        = "12.x"
+  branch                        = var.branch
   php_version                   = "php84"
   install_composer_dependencies = true
   zero_downtime_deployments     = true
