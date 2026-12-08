@@ -55,12 +55,12 @@ write_files:
       # Nightly encrypted logical backup to Spaces. Only the age PUBLIC key is on this server.
       set -euo pipefail
       STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-      DEST="spaces:${backup_bucket}/db/${db_name}-$STAMP.sql.gz.age"
+      DEST="spaces:${backup_bucket}/${backup_prefix}/${db_name}-$STAMP.sql.gz.age"
       mysqldump --single-transaction --routines --triggers --databases ${db_name} \
         | gzip -9 \
         | age -r "${age_recipient}" \
         | rclone rcat "$DEST"
-      rclone delete --min-age 14d "spaces:${backup_bucket}/db" || true
+      rclone delete --min-age 14d "spaces:${backup_bucket}/${backup_prefix}" || true
       echo "$(date -u) backup ok: $DEST"
 
   - path: /etc/cron.d/db-backup

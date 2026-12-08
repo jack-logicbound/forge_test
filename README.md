@@ -1,189 +1,232 @@
-# Astra lab: validating the lean target on a Forge Hobby plan
+# Astra lab: infrastructure repo for the lean target
 
-A small, disposable environment to prove the proposal's claims before promising them:
+This repo is a working model of how Astra would run hosting, small enough for a Forge Hobby plan:
 
-- **Forge still builds the droplets**, but Terraform drives Forge (server, site, recipes) through the
-  community provider [`madewithlove/laravelforge`](https://github.com/madewithlove/terraform-provider-laravelforge),
-  so Forge gets plan, diff and drift detection like the rest of the infrastructure.
-- **Terraform owns everything around the droplet**: VPC, database droplet, cloud firewalls,
-  Cloudflare Tunnel, DNS and Zero Trust Access.
-- **Only checked code deploys**: PR checks (tests, Pint, Semgrep, composer/npm audit, Gitleaks) gate
-  a Forge deploy from GitHub Actions.
-- **No inbound web traffic** on the app droplet (Cloudflare Tunnel), **admin access through
-  Cloudflare Access**, and the **database on a private droplet** reachable only from the app.
-- **Backups restore**: encrypted nightly dumps to Spaces, proven with a real restore.
+| Repo | Owns | Changes by |
+|---|---|---|
+| **This one (infrastructure)** | *Where* apps run: each app's GitHub repo settings, Forge server and site, private DB droplet, firewalls, Cloudflare tunnel, DNS and Access | PR → plan posted to the PR → merge → approved apply |
+| **One repo per app** (created by this one) | *What* runs: the Laravel code | PR → tests, Pint, Semgrep, composer/npm audit, Gitleaks → merge → Forge deploy |
 
-It fits the **Forge Hobby plan (one server)**: Forge manages only the app droplet; the database
-droplet is created by Terraform and does not count toward Forge's server limit.
+**A new project starts here.** Add a `module` block to `terraform/apps.tf` and merge. Terraform
+then creates the app's repo from a template, with the standard CI pipeline, a protected `main`,
+a `production` environment and the Forge deploy URL already set, plus the Forge server and
+site (Forge still builds the droplet), a private DB droplet reachable only from that app, and the
+Cloudflare edge. Developers clone a repo that is secure and deployable from day one.
+
+Forge still creates every app droplet and keeps its deployment log. Terraform drives Forge
+through the community provider
+[`madewithlove/laravelforge`](https://github.com/madewithlove/terraform-provider-laravelforge).
 
 ```
-terraform/      VPC, DB droplet, firewalls, Cloudflare, and Forge (forge.tf)
-  cloud-init/   first-boot setup for the DB droplet (private binding, hardening, backups)
-forge/          baseline hardening recipe, run by Forge when it provisions the server
-app-ci/         GitHub Actions workflow to copy into the sample app repo
-scripts/        restore-test.sh
+.github/workflows/terraform.yml   plan on PR, apply on merge, nightly drift check
+terraform/
+  apps.tf                one module block per app  <- new projects start here
+  platform.tf            shared VPC, baseline recipe, settings passed to every app
+  variables.tf           platform-wide settings
+  backend.hcl            remote state in Spaces
+  secrets.env            1Password references for local runs (no secrets)
+  modules/app/           everything one app needs: github.tf, forge.tf, main.tf (DB, firewalls), cloudflare.tf
+forge/recipe-baseline.sh baseline hardening, run by Forge when it provisions a server
+app-ci/ci.yml            standard pipeline written into every new app repo
+scripts/restore-test.sh  proves a backup restores
 ```
 
 ## What you need
 
 | | Notes |
 |---|---|
-| Forge Hobby, GitHub, DigitalOcean | You have these |
-| **Spare domain on Cloudflare (Free plan)** | WAF, Tunnel and Access need a zone you control. Don't use a production domain |
-| **Public** GitHub repo for a sample Laravel app | GitHub Free only enforces rulesets on public repos (or use GitHub Pro) |
-| Terraform ≥ 1.6 | `brew install hashicorp/tap/terraform` |
-| `cloudflared` on your Mac | For SSH through Access (step 4): `brew install cloudflared` |
-| Step 5 only: Spaces bucket, `age`, `rclone`, Docker | `brew install age rclone`; Docker Desktop for the restore test |
+| Forge Hobby, GitHub, DigitalOcean | You have these. Hobby allows one server, so the lab runs one app |
+| **Spare domain on Cloudflare (Free plan)** | Don't use a production domain |
+| **Sample Laravel app repo, marked as a template** | New app repos are created from it (step 1) |
+| **GitHub fine-grained token** for Terraform | Resource owner: you. All repositories. Read and write: Administration, Contents, Environments, Secrets, Variables, Workflows |
+| **Two private Spaces buckets** | One for Terraform state, one for backups (optional). A Spaces key per bucket |
+| Terraform ≥ 1.10 | `brew install hashicorp/tap/terraform` |
+| 1Password CLI | `brew install 1password-cli`; keeps tokens out of files |
+| `cloudflared`; for backups `age`, `rclone`, Docker | `brew install cloudflared age rclone` |
 
 Cost: app droplet + DB droplet at about US$6 each per month, billed hourly, plus Spaces at
-about US$5/month if used. Tear down between sessions (see the end).
+about US$5/month. Tear down between sessions.
 
-## Step 0: preflight
+## Tokens never touch the repo
 
-1. In Forge, create an **organisation API token**. Confirm the Hobby plan allows API access:
-   `curl -s -H "Authorization: Bearer $TOKEN" https://forge.laravel.com/api/orgs` (or check the API
-   page in Forge). **If Hobby has no API access, set `manage_forge = false`** and do the Forge parts
-   by hand; everything else still works.
-2. Note your Forge organisation slug and the ID of the DigitalOcean credential connected in Forge.
-3. Copy Forge's published IP addresses from the Forge docs into `forge_ssh_cidrs`.
-4. `cp terraform/terraform.tfvars.example terraform/terraform.tfvars` and fill it in.
-5. Make sure no other server exists in your Forge account (Hobby allows one).
+Locally, tokens live in 1Password and `op run` injects them for one command. `secrets.env` holds
+only `op://` references. In CI, the same names come from GitHub secrets. `terraform.tfvars` holds
+non-secret settings only, and is gitignored here because this lab repo is public.
 
 ```bash
 cd terraform
-terraform init
-terraform plan
+op run --env-file=secrets.env -- terraform plan
 ```
 
-**Record:** API access on Hobby (yes/no), and whether `plan` accepted the Forge settings.
+## Step 0: preflight
 
-## Step 1: Forge builds the app server from Terraform
+1. Forge: create an **organisation API token** and check Hobby allows API access:
+   `curl -s -H "Authorization: Bearer $TOKEN" https://forge.laravel.com/api/orgs`.
+   **If not, set `manage_forge = false`** and create the server and site in Forge by hand, with the
+   server named `astra-lab`; everything else still works.
+2. Note your Forge organisation slug and the ID of the DigitalOcean credential in Forge. Make sure
+   no other server exists in Forge (Hobby allows one).
+3. Create the 1Password item `astra-lab` with the fields named in `secrets.env`.
+4. Create the state bucket and put its name in `backend.hcl`.
+5. `cp terraform.tfvars.example terraform.tfvars` and fill it in, including Forge's published IPs.
+6. Init, then check state locking: start `plan` in two terminals at once. The second should report
+   the state is locked.
 
 ```bash
-terraform apply
+op run --env-file=secrets.env -- terraform init -backend-config=backend.hcl
+op run --env-file=secrets.env -- terraform plan
 ```
 
-This creates the VPC, the baseline recipe, the **Forge server** (Forge creates the droplet inside
-the VPC and runs the recipe), the site (push-to-deploy off, isolated user, zero-downtime), the
-database droplet, the cloud firewalls and the Cloudflare tunnel, DNS and Access apps.
+**Record:** API access on Hobby; whether Spaces supports `use_lockfile` (if not: HCP Terraform's
+free tier as the state backend, or rely on CI's concurrency group and never apply locally).
 
-Notes:
-- Forge provisioning takes 10 to 15 minutes. If the droplet lookup or the site fails because the
-  server is still provisioning, run `terraform apply` again.
-- If Forge rejects `forge_server_size` or `forge_php_version`, the error shows the IDs it expects.
-- The provider's server and site resources are the least-tested parts (per its author). Note any
-  errors or odd plans; that's a result in itself.
+## Step 1: the template app
 
-**Record:** server created in the VPC (yes/no), recipe ran at provisioning (check Forge's recipe
-log), site settings as configured, any provider errors.
+1. `laravel new astra-lab-app`, add a seeder that creates a few rows, push to a **public** repo.
+2. In its settings, tick **Template repository**. Set `lab_template_repository` to it.
+3. Forge's GitHub connection must be able to see repos you create (check in Forge → Source Control).
 
-## Step 2: app talks to the private database
+## Step 2: first apply (bootstrap, from your laptop)
 
-1. `terraform output env_snippet`, plus `terraform output -raw db_password` and `redis_password`.
-2. Paste those into the site's environment in Forge. **The provider has no `.env` resource**, so
-   this stays manual; note it as a gap.
-3. Laravel 11+: trust Cloudflare as a proxy in `bootstrap/app.php`:
-   `->withMiddleware(fn ($m) => $m->trustProxies(at: '*'))`.
-4. Deploy once from Forge; migrations run against the DB droplet.
-5. From your Mac, `nc -vz <db public IP> 3306` must **time out**: the DB is not reachable publicly.
+```bash
+op run --env-file=secrets.env -- terraform apply
+```
 
-**Record:** migrations ran over the private network; DB unreachable from outside.
+This creates the VPC and baseline recipe, then the `astra-lab` app:
+- a new **`astra-lab` repo** from the template, with `ci.yml`, the `protect-main` ruleset, the
+  `production` environment (main only), the `FORGE_DEPLOY_URL` secret and `APP_HOSTNAME`;
+- the **Forge server** (Forge creates the droplet in the VPC and runs the baseline recipe) and
+  **site** (push-to-deploy off, isolated user, zero-downtime);
+- the **DB droplet**, the **firewalls**, and the **Cloudflare** tunnel, DNS and Access apps.
 
-## Step 3: only checked code deploys
+Forge provisioning takes 10 to 15 minutes. If the droplet lookup or site fails because the server
+is still provisioning, run apply again. If Forge rejects the size or PHP version, the error shows
+the IDs it expects.
 
-1. In the sample app repo, add `app-ci/ci.yml` as `.github/workflows/ci.yml`.
-2. Create a `production` environment (Settings → Environments), limited to `main`, with:
-   - secret `FORGE_DEPLOY_URL` = `terraform output -raw forge_deploy_url`
-   - variable `APP_HOSTNAME` = your app hostname
-3. Add a ruleset on `main` (Settings → Rules → Rulesets): require a pull request, block force
-   pushes, and require the status checks `tests`, `lint`, `sast`, `sca`, `secrets`.
-4. Open PRs that should fail: one adding an old vulnerable package (`composer require
-   guzzlehttp/guzzle:7.4.0` or similar), one committing a fake AWS key. Then a clean PR, and merge it.
+**Record:** repo created with all settings (check Settings → Rules, Environments); server in the
+VPC; recipe ran (Forge's recipe log); site settings as coded; any provider errors (servers and
+sites are the provider's least-tested resources).
 
-**Record:** failing PRs blocked from merging; the clean merge deployed; how Forge's deployment
-history shows it. The trigger URL shows a trigger-URL deployment, not a named user. If named
-attribution matters for Astra's audit log, test deploying through the organisation API with a
-service-account token instead.
+## Step 3: app talks to the private DB, and only checked code deploys
 
-## Step 4: no inbound web, admin access through Cloudflare
+1. Paste the DB settings into the site's environment in Forge:
+   `terraform output -json env_snippets | jq -r .lab`, passwords from
+   `terraform output -json app_secrets | jq -r .lab.db_password` (and `.redis_password`).
+   **`.env` stays manual**: the provider has no resource for it.
+2. In the new app repo, open a PR adding Cloudflare as a trusted proxy in `bootstrap/app.php`:
+   `->withMiddleware(fn ($m) => $m->trustProxies(at: '*'))`. Checks run; merge it. CI deploys
+   through Forge and the smoke check passes. Migrations and seed run on the DB droplet.
+3. Open PRs that must be blocked: a failing test; bad formatting; `eval($_GET['x']);` in a
+   controller; `composer require guzzlehttp/guzzle:7.4.0`; a fake `AKIA...` key; one that removes
+   the `if:` on the deploy job (must not deploy: `production` only allows `main`).
+4. Try `git push origin main` and a force push: both rejected.
+5. From your Mac: `nc -vz <db public IP> 3306` times out.
 
-1. Set `install_tunnel = true`, run `terraform apply`. A one-off Forge recipe installs the tunnel
-   token; the tunnel shows as Healthy in Cloudflare Zero Trust.
-2. Open `https://<app_hostname>`: served through the tunnel, WAF in front.
-3. Set `public_web = false`, apply. `curl -m 5 http://<droplet public IP>` must now time out, while
-   the site still works. **Run a Forge deploy** and confirm it still works.
-4. TLS: Cloudflare terminates TLS; the tunnel talks HTTP to nginx on the server. Don't issue
-   Let's Encrypt certificates in Forge: they need inbound port 80, which is now closed.
-5. SSH through Access. Add your public key in Forge (server → SSH Keys, user `forge`), then in
+**Record:** each bad PR blocked by the right check; the clean merge deployed; how Forge's history
+shows CI deploys (trigger URL, not a named user).
+
+## Step 4: switch this repo to GitOps
+
+From here, infrastructure changes go through PRs to this repo; nobody applies from a laptop.
+
+1. **Repository secrets** (Settings → Secrets and variables → Actions), used by plan and drift:
+   `TF_VAR_DO_TOKEN`, `TF_VAR_CLOUDFLARE_API_TOKEN`, `TF_VAR_FORGE_API_TOKEN`,
+   `INFRA_GITHUB_TOKEN`, `STATE_ACCESS_KEY_ID`, `STATE_SECRET_ACCESS_KEY` (and
+   `TF_VAR_SPACES_ACCESS_KEY` / `TF_VAR_SPACES_SECRET_KEY` for backups). Use read-only tokens where
+   the service offers them (DigitalOcean and Cloudflare do; check Forge).
+2. **Environment `infrastructure`**: deployment branches `main` only, required reviewer: you. Add the
+   same secret names with **write** tokens; environment secrets override repository secrets in
+   the apply job.
+3. **Repository variable `TFVARS`**: the contents of your `terraform.tfvars`.
+4. **Ruleset on `main`**: require a pull request, block force pushes.
+5. Test it with a harmless change, e.g. add `"queues"` to the lab's `protected_paths` in
+   `apps.tf`:
+   - the PR gets a comment with the plan;
+   - merge, approve the `infrastructure` deployment, and the apply job runs.
+6. Test the guard: a PR that changes the lab's `name` plans a server replacement and fails until
+   you add the `allow-destroy` label. Close it unmerged.
+
+**Record:** plan visible on the PR; apply only after approval; destructive change blocked.
+
+## Step 5: no inbound web, admin through Cloudflare (each a PR)
+
+1. PR: `install_tunnel = true` in `apps.tf`. After the apply, the tunnel shows Healthy in
+   Cloudflare Zero Trust and `https://app.<zone>` is served through it.
+2. PR: `public_web = false`. `curl -m 5 http://<app public IP>` and
+   `curl -m 5 -H "Host: app.<zone>" http://<app public IP>` time out while the site works. Run a
+   Forge deploy and confirm it still works. Don't issue Let's Encrypt certificates in Forge from
+   now on: they need inbound port 80. Cloudflare terminates TLS.
+3. SSH through Access: add your key in Forge (server → SSH Keys, user `forge`), then in
    `~/.ssh/config`:
    ```
-   Host <ssh_hostname>
+   Host ssh.<zone>
      User forge
      ProxyCommand cloudflared access ssh --hostname %h
    ```
-   `ssh <ssh_hostname>` opens a browser login (your Access email), then connects.
-6. Set `admin_ssh_cidrs = []`, apply. Direct SSH from your IP now fails, Access SSH still works, and
-   **Forge can still connect** (its IPs stay allowed). Visit `/horizon` (or any listed path):
-   Cloudflare asks you to log in first.
+4. Set `admin_ssh_cidrs = []` (update the `TFVARS` variable, then merge a PR touching `terraform/` or apply
+   locally; in a private repo it is simply a PR to `terraform.tfvars`). Direct SSH fails; Access SSH works; Forge still connects. `/horizon` asks for a
+   Cloudflare login.
 
-**Record:** origin closed with the site up; Forge deploys and management unaffected; Access SSH
-works; Forge SSH fallback works.
+**Record:** origin closed with the site up; Forge deploys, SSH and management unaffected.
 
-## Step 5: backups restore
+## Step 6: backups restore
 
-Set this up **before** step 1 if you can: the DB droplet's first-boot setup only runs once.
+Set up before step 2 if you can: the DB droplet's first-boot setup only runs once.
 
-1. `age-keygen -o ~/lab-backup.key`; put the `age1...` public key in `backup_age_recipient`.
-2. Create a Spaces bucket and access keys; fill in `backup_bucket`, `spaces_access_key`,
-   `spaces_secret_key`.
-3. If the DB droplet already exists: `terraform apply -replace=digitalocean_droplet.db`, then
-   redeploy so migrations run again (lab data is disposable).
-4. Run a backup now instead of waiting for 02:15 UTC (needs your IP in `admin_ssh_cidrs`):
+1. `age-keygen -o ~/lab-backup.key`; put the `age1...` public key in `backup_age_recipient` and the
+   bucket in `backup_bucket`; add the backup bucket's Spaces key to 1Password and the secrets.
+2. If the DB droplet already exists: PR with `-replace` isn't possible, so run
+   `op run --env-file=secrets.env -- terraform apply -replace=module.lab.digitalocean_droplet.db`
+   (lab data is disposable), then redeploy so migrations run again.
+3. Run a backup now (needs your IP in `admin_ssh_cidrs`):
    `ssh root@<db public IP> /usr/local/sbin/db-backup.sh`
-5. On your Mac, configure an rclone remote called `spaces` (`rclone config`, provider DigitalOcean
-   Spaces), then:
-   ```bash
-   BUCKET=<bucket> AGE_KEY=~/lab-backup.key ./scripts/restore-test.sh
-   ```
+4. Configure an rclone remote called `spaces`, then:
+   `BUCKET=<bucket> AGE_KEY=~/lab-backup.key ./scripts/restore-test.sh`
 
-**Record:** the backup is encrypted (only the public key is on the server) and restores with
-row counts matching.
+**Record:** only the public key is on the server; restore succeeds with row counts matching.
 
-## Step 6: infrastructure as code, for real
+## Step 7: drift, rebuild, new project
 
-1. **Drift:** in Forge, turn on push-to-deploy for the site. `terraform plan` should show the drift;
-   `terraform apply` turns it back off.
-2. **Rebuild:** `terraform apply -replace=laravelforge_servers.app`. Forge deletes and recreates the
-   server and site from code. Afterwards check the DigitalOcean console for an orphaned old droplet,
-   re-paste the `.env`, and deploy from CI.
-3. **New service as code:** to try a second site on the same server, copy the
-   `laravelforge_sites.app` block with another hostname and repo and apply. A second server needs a
-   paid Forge plan.
+1. **Drift:** in Forge, turn on push-to-deploy for the site. Run the drift check (Actions →
+   Infrastructure → Run workflow): it fails and shows the change. Re-apply `main` (merge any PR touching
+   `terraform/`, or apply locally) and push-to-deploy is off again.
+2. **Rebuild:** `terraform apply -replace=module.lab.laravelforge_servers.app` (locally, as a
+   deliberate break-glass action). Forge recreates the server and site from code. Check for an
+   orphaned old droplet, re-paste `.env`, deploy from CI. **Time it.**
+3. **New project:** read the commented `module "billing"` block in `apps.tf`. On Hobby you can't
+   add a second server; to see the full flow, take a one-month paid Forge plan, uncomment it and
+   open a PR.
 
-**Record:** drift detected and corrected; rebuild time end to end; anything that needed a manual
-step (expect: `.env`).
+**Record:** drift detected and corrected; rebuild time end to end; every manual step (expect `.env`).
 
 ## Teardown
 
 ```bash
-terraform destroy
+op run --env-file=secrets.env -- terraform destroy
 ```
 
-Then check: no servers left in Forge and no droplets left in DigitalOcean (delete strays by hand),
-the Cloudflare tunnel and DNS records are gone, and delete the Spaces bucket if you made one. Revoke
-the API tokens you created for the lab.
+The app repo is **archived, not deleted** (`archive_on_destroy`); delete it by hand if you want to
+re-run the lab with the same name. Then check: no servers in Forge, no droplets in DigitalOcean,
+the Cloudflare tunnel and DNS records gone. Empty and delete the Spaces buckets, and revoke the
+tokens created for the lab.
 
 ## Known gaps and assumptions
 
 - **Provider maturity:** `madewithlove/laravelforge` is a small community provider. The registry
-  serves 1.0.0; 1.0.1 to 1.1.0 (site import fixes) are on GitHub releases only. Servers and sites
-  are its least-tested resources. `manage_forge = false` is the fallback.
-- **`.env` is not managed** by the provider; it stays a manual step or a separate script.
+  serves 1.0.0; 1.0.1 to 1.1.0 (site import fixes) are on GitHub only. Servers and sites are its
+  least-tested resources. `manage_forge = false` is the fallback.
+- **`.env` is not managed** by the provider; it stays a manual step in Forge.
+- **The standard `ci.yml` is written once** when an app repo is created. Later changes to it reach
+  existing apps as normal PRs; enforcing one workflow centrally needs GitHub Enterprise.
+- **Existing apps** come in with `terraform import` (repo, Forge server and site), then get
+  tightened in later PRs, so nothing changes on the day of the move.
 - **Deploy attribution:** the trigger URL shows a trigger-URL deployment in Forge, not a person.
-  The PR, approver and CI run live in GitHub.
-- **Redis stands in for Valkey** on the DB droplet (Ubuntu 24.04 ships Redis); Valkey is a drop-in.
-- **Secrets in lab state:** local Terraform state holds the DB passwords and tunnel token, and the
-  tunnel token also sits in a Forge recipe. Fine for a disposable lab; production needs a locked
-  remote backend and a secret store.
-- **Forge IDs:** size and PHP identifiers, and Forge's published IP list, are taken from your
-  account and Forge's docs. Check them rather than trusting the defaults.
+  The PR, approver and CI run are in GitHub.
+- **Secrets in state:** DB passwords, tunnel tokens and deploy URLs are in the state file (private
+  bucket) and the tunnel token also sits in a Forge recipe. Production needs a scoped, encrypted
+  state bucket and ideally a secret store for the tunnel token.
+- **Public lab repo:** plans posted to PRs are public. Astra's real infrastructure repo must be
+  private (GitHub Team for rulesets and environment reviewers on private repos), and can then
+  commit `terraform.tfvars` instead of using the `TFVARS` variable.
+- **Redis stands in for Valkey** on DB droplets (Ubuntu 24.04 ships Redis); Valkey is a drop-in.
+- **Forge IDs** (size, PHP) and Forge's published IPs come from your account and Forge's docs.

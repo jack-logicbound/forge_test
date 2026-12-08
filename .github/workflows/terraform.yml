@@ -1,0 +1,176 @@
+# Infrastructure GitOps: PR = plan (posted to the PR), merge to main = apply (after approval),
+# nightly or manual run = drift check. Nobody runs `terraform apply` against production from a laptop.
+#
+# Setup (README step 4):
+#   Repository secrets      used by plan and drift (ideally read-only tokens)
+#   "infrastructure" env    same secret names with write tokens, required reviewers, branch main
+#   Repository variable     TFVARS = contents of terraform.tfvars (only because this lab repo is public)
+name: Infrastructure
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: ["terraform/**", "forge/**", "app-ci/**", ".github/workflows/terraform.yml"]
+  push:
+    branches: [main]
+    paths: ["terraform/**", "forge/**", "app-ci/**", ".github/workflows/terraform.yml"]
+  schedule:
+    - cron: "0 20 * * *" # 06:00 AEST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One Terraform run at a time against the shared state; never cancel an apply halfway.
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_VERSION: "1.10.5"
+
+defaults:
+  run:
+    working-directory: terraform
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      TF_VAR_do_token: ${{ secrets.TF_VAR_DO_TOKEN }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
+      TF_VAR_forge_api_token: ${{ secrets.TF_VAR_FORGE_API_TOKEN }}
+      TF_VAR_spaces_access_key: ${{ secrets.TF_VAR_SPACES_ACCESS_KEY }}
+      TF_VAR_spaces_secret_key: ${{ secrets.TF_VAR_SPACES_SECRET_KEY }}
+      GITHUB_TOKEN: ${{ secrets.INFRA_GITHUB_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_SECRET_ACCESS_KEY }}
+      TFVARS: ${{ vars.TFVARS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Format
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        run: |
+          [ -n "$TFVARS" ] && printf '%s\n' "$TFVARS" > terraform.tfvars
+          terraform init -backend-config=backend.hcl
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Plan
+        run: |
+          set -o pipefail
+          terraform plan -lock-timeout=5m -no-color -out=tfplan | tee plan.txt
+          terraform show -json tfplan > plan.json
+
+      - name: Post plan to the PR
+        if: always() && hashFiles('terraform/plan.txt') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('terraform/plan.txt', 'utf8');
+            const summary = (plan.match(/^(Plan:.*|No changes\..*)$/m) || ['(see log)'])[0];
+            if (plan.length > 60000) plan = plan.slice(-60000) + '\n... (truncated, full plan in the run log)';
+            const body = `### Terraform plan\n**${summary}**\n<details><summary>Show plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const marker = '### Terraform plan';
+            const { data: comments } = await github.rest.issues.listComments({ ...context.repo, issue_number: context.issue.number });
+            const mine = comments.find(c => c.user.type === 'Bot' && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+      # A merge must never quietly rebuild a server or drop a database.
+      - name: Block deletes and replacements unless labelled allow-destroy
+        run: |
+          n=$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' plan.json)
+          if [ "$n" -gt 0 ]; then
+            jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "  \(.change.actions | join("/")) \(.address)"' plan.json
+            if jq -e '.pull_request.labels[]? | select(.name == "allow-destroy")' "$GITHUB_EVENT_PATH" > /dev/null; then
+              echo "::warning::Plan deletes or replaces $n resource(s); allowed by the allow-destroy label."
+            else
+              echo "::error::Plan deletes or replaces $n resource(s). Add the allow-destroy label if that is intended."
+              exit 1
+            fi
+          fi
+
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: infrastructure # required reviewers + main only; holds the write tokens
+    timeout-minutes: 60         # Forge provisioning takes 10-15 minutes per server
+    env:
+      TF_VAR_do_token: ${{ secrets.TF_VAR_DO_TOKEN }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
+      TF_VAR_forge_api_token: ${{ secrets.TF_VAR_FORGE_API_TOKEN }}
+      TF_VAR_spaces_access_key: ${{ secrets.TF_VAR_SPACES_ACCESS_KEY }}
+      TF_VAR_spaces_secret_key: ${{ secrets.TF_VAR_SPACES_SECRET_KEY }}
+      GITHUB_TOKEN: ${{ secrets.INFRA_GITHUB_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_SECRET_ACCESS_KEY }}
+      TFVARS: ${{ vars.TFVARS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Init
+        run: |
+          [ -n "$TFVARS" ] && printf '%s\n' "$TFVARS" > terraform.tfvars
+          terraform init -backend-config=backend.hcl
+
+      - name: Plan
+        run: terraform plan -lock-timeout=5m -no-color -out=tfplan
+
+      - name: Apply
+        run: terraform apply -lock-timeout=5m -no-color tfplan
+
+  drift:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TF_VAR_do_token: ${{ secrets.TF_VAR_DO_TOKEN }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
+      TF_VAR_forge_api_token: ${{ secrets.TF_VAR_FORGE_API_TOKEN }}
+      TF_VAR_spaces_access_key: ${{ secrets.TF_VAR_SPACES_ACCESS_KEY }}
+      TF_VAR_spaces_secret_key: ${{ secrets.TF_VAR_SPACES_SECRET_KEY }}
+      GITHUB_TOKEN: ${{ secrets.INFRA_GITHUB_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_SECRET_ACCESS_KEY }}
+      TFVARS: ${{ vars.TFVARS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Init
+        run: |
+          [ -n "$TFVARS" ] && printf '%s\n' "$TFVARS" > terraform.tfvars
+          terraform init -backend-config=backend.hcl
+
+      # Exit code 2 = live infrastructure differs from main (someone changed Forge, DO or
+      # Cloudflare by hand). The failed run notifies; fix it with a PR or re-apply main.
+      - name: Drift check
+        run: |
+          code=0
+          terraform plan -lock=false -no-color -detailed-exitcode || code=$?
+          if [ "$code" -eq 2 ]; then echo "::error::Drift detected: live infrastructure differs from main."; exit 1; fi
+          exit "$code"

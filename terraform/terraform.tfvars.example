@@ -1,24 +1,14 @@
-# Copy to terraform.tfvars (gitignored) and fill in.
+# Non-secret platform settings. Copy to terraform.tfvars (gitignored in this public lab repo;
+# in Astra's private infrastructure repo, commit it). CI gets the same content from the
+# TFVARS repository variable (README step 4). Tokens never go here: see secrets.env.
 
-# ---------------------------------------------------------------- credentials
-do_token              = "dop_v1_..."
-cloudflare_api_token  = "..."
-cloudflare_account_id = "..."
-cloudflare_zone_id    = "..."
-forge_api_token       = "..."
+github_owner = "your-github-user"
 
 # ---------------------------------------------------------------- Forge
-manage_forge           = true            # false = create server/site in Forge by hand (fallback)
+manage_forge           = true            # false = create servers/sites in Forge by hand (fallback)
 forge_organization     = "your-org-slug" # from the Forge URL
 forge_do_credential_id = "12345"         # DigitalOcean credential connected in Forge
-forge_server_name      = "astra-lab-app"
 region                 = "syd1"
-forge_server_size      = "s-1vcpu-1gb"
-forge_php_version      = "php84"
-app_repository         = "your-github-user/astra-lab-app"
-
-# Step 4: run the Forge recipe that installs the tunnel token on the server
-install_tunnel = false
 
 # Forge's published IPs, as /32s. Copy the current list from the Forge docs.
 forge_ssh_cidrs = [
@@ -28,19 +18,17 @@ forge_ssh_cidrs = [
 # Your IP during setup (curl -s https://ifconfig.me). Set to [] once Access SSH works.
 admin_ssh_cidrs = ["203.0.113.10/32"]
 
-# Step 4: flip to false once the site works through the tunnel
-public_web = true
-
-# ---------------------------------------------------------------- database droplet
 db_ssh_key_fingerprints = ["aa:bb:cc:..."]
 
 # ---------------------------------------------------------------- Cloudflare
-app_hostname = "app.example-lab.com"
-ssh_hostname = "ssh.example-lab.com"
-admin_emails = ["you@example.com"]
+cloudflare_account_id = "..."
+cloudflare_zone_id    = "..."
+zone_name             = "example-lab.com"
+admin_emails          = ["you@example.com"]
 
-# ---------------------------------------------------------------- step 5 (optional): encrypted backups
+# ---------------------------------------------------------------- lab app
+lab_template_repository = "your-github-user/astra-lab-app"
+
+# ---------------------------------------------------------------- backups (optional)
 # backup_bucket        = "astra-lab-backups"
-# spaces_access_key    = "..."
-# spaces_secret_key    = "..."
 # backup_age_recipient = "age1..."

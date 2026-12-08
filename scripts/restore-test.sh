@@ -4,21 +4,22 @@
 # MySQL container and print table row counts.
 #
 # Needs: rclone (with a "spaces" remote configured), age, docker.
-#   BUCKET=astra-lab-backups AGE_KEY=~/lab-backup.key ./scripts/restore-test.sh
+#   BUCKET=astra-lab-backups PREFIX=db/astra-lab AGE_KEY=~/lab-backup.key ./scripts/restore-test.sh
 set -euo pipefail
 : "${BUCKET:?set BUCKET to the Spaces bucket name}"
 : "${AGE_KEY:?set AGE_KEY to the age identity (private key) file}"
 REMOTE="${RCLONE_REMOTE:-spaces}"
-DB="${DB_NAME:-app}"
+PREFIX="${PREFIX:-db/astra-lab}" # db/<app name>: one folder per app
+DB="${DB_NAME:-astra_lab}" # app name with - replaced by _
 WORK="$(mktemp -d)"
 CONTAINER="restore-test-$$"
 trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
 
-LATEST="$(rclone lsf "$REMOTE:$BUCKET/db" | sort | tail -1)"
-[ -n "$LATEST" ] || { echo "no backups found in $REMOTE:$BUCKET/db" >&2; exit 1; }
+LATEST="$(rclone lsf "$REMOTE:$BUCKET/$PREFIX" | sort | tail -1)"
+[ -n "$LATEST" ] || { echo "no backups found in $REMOTE:$BUCKET/$PREFIX" >&2; exit 1; }
 echo "Restoring $LATEST"
 
-rclone cat "$REMOTE:$BUCKET/db/$LATEST" | age -d -i "$AGE_KEY" | gunzip > "$WORK/restore.sql"
+rclone cat "$REMOTE:$BUCKET/$PREFIX/$LATEST" | age -d -i "$AGE_KEY" | gunzip > "$WORK/restore.sql"
 
 docker run -d --name "$CONTAINER" -e MYSQL_ROOT_PASSWORD=restore mysql:8.0 >/dev/null
 echo -n "Waiting for MySQL"

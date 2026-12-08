@@ -11,3 +11,9 @@ env/
 
 # Backup keys
 *.key
+
+# Plans (contain sensitive values)
+terraform/tfplan
+terraform/plan.txt
+terraform/plan.json
+**/.terraform/
