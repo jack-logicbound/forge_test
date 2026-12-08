@@ -35,6 +35,7 @@ jobs:
       FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
       # Optional repository variable: a Laravel repo Forge's GitHub connection administers.
       TF_VAR_repository: ${{ vars.SPIKE_REPOSITORY || 'laravel/laravel' }}
+      TF_VAR_branch: ${{ vars.SPIKE_BRANCH || '13.x' }}
       ORG: jack-bfh
       CREDENTIAL: "333356"
     steps:
@@ -101,21 +102,20 @@ jobs:
           exit $rc
 
       # Simulate someone changing the site in Forge's UI, then see whether Terraform notices.
-      # Uses the branch: push-to-deploy can't be toggled here because Forge must create a GitHub
-      # webhook on the repo, and laravel/laravel isn't ours (both endpoints returned HTTP 500).
-      - name: 3. Drift check (branch changed in Forge)
+      # Needs a repo Forge's GitHub connection administers (SPIKE_REPOSITORY): Forge adds a webhook.
+      - name: 3. Drift check (push-to-deploy turned on in Forge)
         id: drift
         continue-on-error: true
         run: |
           server="$(terraform output -raw server_id)"; site="$(terraform output -raw site_id)"
           code=$(curl -sS -o put.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
-            -H "Content-Type: application/json" -d '{"repository_branch": "11.x"}' \
+            -H "Content-Type: application/json" -d '{"push_to_deploy": true}' \
             "https://forge.laravel.com/api/orgs/$ORG/servers/$server/sites/$site")
-          echo "Forge site update (branch -> 11.x): HTTP $code $(head -c 300 put.json)"
-          case "$code" in 2*) ;; *) echo "- ❌ **Drift:** couldn't change the branch in Forge (HTTP $code)" >> "$GITHUB_STEP_SUMMARY"; exit 1 ;; esac
-          echo "Forge now reports the branch as:"
+          echo "Forge site update (push_to_deploy -> true): HTTP $code $(head -c 300 put.json)"
+          case "$code" in 2*) ;; *) echo "- ❌ **Drift:** couldn't turn on push-to-deploy in Forge (HTTP $code)" >> "$GITHUB_STEP_SUMMARY"; exit 1 ;; esac
+          echo "Forge now reports:"
           curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
-            "https://forge.laravel.com/api/orgs/$ORG/sites/$site" | jq -c '.data.attributes.repository'
+            "https://forge.laravel.com/api/orgs/$ORG/sites/$site" | jq -c '.data.attributes | {quick_deploy, repository}'
           sleep 10
           code=0; terraform plan -no-color -detailed-exitcode || code=$?
           if [ $code -eq 2 ]; then
@@ -123,7 +123,7 @@ jobs:
             after=0; terraform plan -no-color -detailed-exitcode || after=$?
             echo "- ✅ **Drift:** detected; apply put it back (plan afterwards: exit $after)" >> "$GITHUB_STEP_SUMMARY"
           elif [ $code -eq 0 ]; then
-            echo "- ❌ **Drift:** NOT detected: plan showed no changes after the branch was changed in Forge" >> "$GITHUB_STEP_SUMMARY"
+            echo "- ❌ **Drift:** NOT detected: plan showed no changes after push-to-deploy was turned on in Forge" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           else
             echo "- ❌ **Drift:** plan errored (exit $code)" >> "$GITHUB_STEP_SUMMARY"; exit 1

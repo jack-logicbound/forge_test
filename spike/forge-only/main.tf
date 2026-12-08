@@ -53,8 +53,9 @@ variable "repository" {
 }
 
 variable "branch" {
-  type    = string
-  default = "12.x"
+  description = "Must exist in the repository (a fork copies only the default branch unless told otherwise)."
+  type        = string
+  default     = "13.x"
 }
 
 variable "push_to_deploy" {
