@@ -145,7 +145,12 @@ jobs:
       - name: Confirm nothing is left running
         if: always()
         run: |
-          left="$(curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" "https://forge.laravel.com/api/orgs/$ORG/servers" | jq -r '[.data[] | select(.attributes.name == "astra-spike")] | length')"
+          # Forge deletes servers in the background, so allow a few minutes.
+          for i in $(seq 1 12); do
+            left="$(curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" "https://forge.laravel.com/api/orgs/$ORG/servers" | jq -r '[.data[] | select(.attributes.name == "astra-spike")] | length')"
+            [ "$left" = "0" ] && break
+            sleep 15
+          done
           if [ "$left" = "0" ]; then
             echo "- ✅ **Teardown confirmed:** no astra-spike server in Forge" >> "$GITHUB_STEP_SUMMARY"
           else
