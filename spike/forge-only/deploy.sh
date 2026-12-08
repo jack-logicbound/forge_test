@@ -33,6 +33,13 @@ SITE="$(terraform output -raw site_name)"
 IP="$(curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
   "https://forge.laravel.com/api/orgs/$FORGE_ORG/servers/$FORGE_SERVER_ID" | jq -r '.data.attributes.ip_address')"
 echo "Checking http://$IP/up with Host: $SITE"
-code="$(curl -sS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w '%{http_code}' -H "Host: $SITE" "http://$IP/up" || true)"
+code="$(curl -sS --retry 5 --retry-delay 5 --retry-all-errors -D up.headers -o up.body -w '%{http_code}' -H "Host: $SITE" "http://$IP/up" || true)"
+if [ "$code" != "200" ]; then
+  # Show who answered (nginx default site vs Laravel) to diagnose.
+  echo "--- /up response headers:"; cat up.headers
+  echo "--- /up body (first 600 bytes):"; head -c 600 up.body; echo
+  echo "--- / with the same Host: HTTP $(curl -sS -o /dev/null -w '%{http_code}' -H "Host: $SITE" "http://$IP/")"
+  echo "--- / without Host: HTTP $(curl -sS -o /dev/null -w '%{http_code}' "http://$IP/")"
+fi
 echo "HTTP $code"
 [ "$code" = "200" ] || { echo "Site health check failed (expected 200)" >&2; exit 1; }

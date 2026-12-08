@@ -99,18 +99,21 @@ jobs:
           exit $rc
 
       # Simulate someone changing the site in Forge's UI, then see whether Terraform notices.
-      - name: 3. Drift check (push-to-deploy turned on in Forge)
+      # Uses the branch: push-to-deploy can't be toggled here because Forge must create a GitHub
+      # webhook on the repo, and laravel/laravel isn't ours (both endpoints returned HTTP 500).
+      - name: 3. Drift check (branch changed in Forge)
         id: drift
         continue-on-error: true
         run: |
           server="$(terraform output -raw server_id)"; site="$(terraform output -raw site_id)"
-          # Documented site update endpoint (the push-to-deploy endpoint returned HTTP 500 in run 5).
-          curl -fsS -X PUT -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
-            -H "Content-Type: application/json" -d '{"push_to_deploy": true}' \
-            "https://forge.laravel.com/api/orgs/$ORG/servers/$server/sites/$site" > /dev/null
-          echo "Forge now reports push_to_deploy/quick_deploy as:"
+          code=$(curl -sS -o put.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
+            -H "Content-Type: application/json" -d '{"repository_branch": "11.x"}' \
+            "https://forge.laravel.com/api/orgs/$ORG/servers/$server/sites/$site")
+          echo "Forge site update (branch -> 11.x): HTTP $code $(head -c 300 put.json)"
+          case "$code" in 2*) ;; *) echo "- ❌ **Drift:** couldn't change the branch in Forge (HTTP $code)" >> "$GITHUB_STEP_SUMMARY"; exit 1 ;; esac
+          echo "Forge now reports the branch as:"
           curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
-            "https://forge.laravel.com/api/orgs/$ORG/sites/$site" | jq -c '.data.attributes | {quick_deploy, push_to_deploy}'
+            "https://forge.laravel.com/api/orgs/$ORG/sites/$site" | jq -c '.data.attributes.repository'
           sleep 10
           code=0; terraform plan -no-color -detailed-exitcode || code=$?
           if [ $code -eq 2 ]; then
@@ -118,7 +121,7 @@ jobs:
             after=0; terraform plan -no-color -detailed-exitcode || after=$?
             echo "- ✅ **Drift:** detected; apply put it back (plan afterwards: exit $after)" >> "$GITHUB_STEP_SUMMARY"
           elif [ $code -eq 0 ]; then
-            echo "- ❌ **Drift:** NOT detected: plan showed no changes after push-to-deploy was turned on in Forge" >> "$GITHUB_STEP_SUMMARY"
+            echo "- ❌ **Drift:** NOT detected: plan showed no changes after the branch was changed in Forge" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           else
             echo "- ❌ **Drift:** plan errored (exit $code)" >> "$GITHUB_STEP_SUMMARY"; exit 1
