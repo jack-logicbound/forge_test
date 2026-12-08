@@ -9,6 +9,8 @@
 #   5. Sites and queue workers had the same unknown-after-create problem as servers (a shared
 #      NullUnknowns helper now resolves them), and allow_wildcard_subdomains is sent as a JSON
 #      boolean (Forge rejects the string "false").
+#   6. Queue workers: Forge's response has no name (or startsecs/stopsignal/stopwaitsecs), and the
+#      provider blanked the configured name after create ("inconsistent result after apply").
 # Output: ./bin/terraform-provider-laravelforge and ./bin/dev.tfrc. Use it with:
 #   export TF_CLI_CONFIG_FILE="$PWD/provider-patch/bin/dev.tfrc"
 # (with dev_overrides, skip `terraform init` for this provider; Terraform warns that it's in use)
