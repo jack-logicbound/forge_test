@@ -18,5 +18,8 @@ export ENV_VARS_JSON='{"ENV_APP_NAME":"astra-spike","ENV_APP_ENV":"production","
 bash ../../app-ci/forge-deploy.sh
 
 SITE="$(terraform output -raw site_name)"
-echo "Checking https://$SITE/up"
-curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "https://$SITE/up" || curl -sS -o /dev/null -w "http only: HTTP %{http_code}\n" "http://$SITE/up"
+IP="$(terraform output -raw server_ip)"
+echo "Checking http://$IP/up with Host: $SITE"
+code="$(curl -sS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w '%{http_code}' -H "Host: $SITE" "http://$IP/up" || true)"
+echo "HTTP $code"
+[ "$code" = "200" ] || { echo "Site health check failed (expected 200)" >&2; exit 1; }

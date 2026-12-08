@@ -92,9 +92,9 @@ jobs:
           out="$(bash deploy.sh 2>&1)"; rc=$?; echo "$out"
           site="$(terraform output -raw site_name)"
           if [ $rc -eq 0 ]; then
-            echo "- ✅ **Deploy:** .env written and deployed; https://$site/up → $(tail -1 <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+            echo "- ✅ **Deploy:** .env written through Forge's API, deployed, $site/up → $(tail -1 <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- ❌ **Deploy:** failed (see step log)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- ❌ **Deploy:** failed: $(tail -2 <<<"$out" | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit $rc
 

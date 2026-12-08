@@ -121,7 +121,10 @@ resource "laravelforge_sites" "spike" {
   organization = var.organization
   server       = tostring(laravelforge_servers.spike.id)
   type         = "laravel"
-  domain_mode  = "on-forge" # Forge-provided hostname, so no DNS is needed
+  # Forge requires a name even for on-forge domains; a reserved test domain avoids DNS. The
+  # deploy check reaches the site through the server's IP with this Host header.
+  name        = "astra-spike.example.com"
+  domain_mode = "custom"
 
   source_control_provider       = "github"
   repository                    = var.repository
