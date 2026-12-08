@@ -1,7 +1,10 @@
 #!/bin/bash
 # Build madewithlove/laravelforge v1.1.0 with the servers fix, until it's released upstream.
 #   1. Unset Optional+Computed nested blocks (akamai, aws, ...) failed at plan with
-#      "<field> is missing from object" (generated ValueFromObject didn't handle null/unknown).
+#      "<field> is missing from object": the replace-on-change plan modifier on nested blocks
+#      round-trips through generated types that can't hold an unknown object. Replacement is
+#      now decided in ModifyPlan from raw values (servers, domain certificates); no generated
+#      code is changed, so `make generate` keeps the fix.
 #   2. After create, unconfigured inputs stayed unknown in state, so Terraform rejected the
 #      result and the new server was left untracked (and billed).
 #   3. Create sent the cloud provider as "cloud_provider"; Forge's API requires "provider" (HTTP 422).

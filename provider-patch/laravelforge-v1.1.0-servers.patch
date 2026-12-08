@@ -161,102 +161,40 @@ index a630bb4..a09ed08 100644
  	if id, err := providerutil.ParseInt64(d.ID); err == nil {
  		m.BackgroundProcess = types.Int64Value(id)
  	}
-diff --git a/internal/provider/resource_deployments/deployments_resource_gen.go b/internal/provider/resource_deployments/deployments_resource_gen.go
-index dd606a3..d95f153 100644
---- a/internal/provider/resource_deployments/deployments_resource_gen.go
-+++ b/internal/provider/resource_deployments/deployments_resource_gen.go
-@@ -139,6 +139,13 @@ func (t CommitType) String() string {
+diff --git a/internal/provider/resource_domain_certificates/domain_certificates_resource.go b/internal/provider/resource_domain_certificates/domain_certificates_resource.go
+index db9e1b5..8f4babc 100644
+--- a/internal/provider/resource_domain_certificates/domain_certificates_resource.go
++++ b/internal/provider/resource_domain_certificates/domain_certificates_resource.go
+@@ -21,6 +21,7 @@ var (
+ 	_ resource.Resource                = (*domainCertificatesResource)(nil)
+ 	_ resource.ResourceWithConfigure   = (*domainCertificatesResource)(nil)
+ 	_ resource.ResourceWithImportState = (*domainCertificatesResource)(nil)
++	_ resource.ResourceWithModifyPlan  = (*domainCertificatesResource)(nil)
+ )
+ 
+ // NewDomainCertificatesResource returns a new domain_certificates resource.
+@@ -49,7 +50,7 @@ func (r *domainCertificatesResource) Schema(ctx context.Context, _ resource.Sche
+ 	providerutil.Required(s.Attributes, "server")
+ 	providerutil.Required(s.Attributes, "site")
+ 	providerutil.Required(s.Attributes, "domain_record")
+-	providerutil.RequiresReplace(s.Attributes, "type", "clone", "csr", "existing", "letsencrypt")
++	providerutil.RequiresReplace(s.Attributes, "type")
+ 	providerutil.UseStateForUnknown(s.Attributes, "id")
+ 
+ 	s.MarkdownDescription = "Manages the SSL certificate for a site domain."
+@@ -62,6 +63,12 @@ func (r *domainCertificatesResource) path(organization string, server, site, dom
+ 		organization, server, site, domainRecord)
  }
  
- func (t CommitType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewCommitValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewCommitValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-diff --git a/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go b/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go
-index 557b223..6bc7c4b 100644
---- a/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go
-+++ b/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go
-@@ -273,6 +273,13 @@ func (t CloneType) String() string {
- }
- 
- func (t CloneType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewCloneValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewCloneValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -597,6 +604,13 @@ func (t CsrType) String() string {
- }
- 
- func (t CsrType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewCsrValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewCsrValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -1251,6 +1265,13 @@ func (t ExistingType) String() string {
- }
- 
- func (t ExistingType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewExistingValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewExistingValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -1630,6 +1651,13 @@ func (t LetsencryptType) String() string {
- }
- 
- func (t LetsencryptType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewLetsencryptValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewLetsencryptValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-diff --git a/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go b/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go
-index 5df2b81..78b13e1 100644
---- a/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go
-+++ b/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go
-@@ -129,6 +129,13 @@ func (t IpAddressType) String() string {
- }
- 
- func (t IpAddressType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewIpAddressValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewIpAddressValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	if diags.HasError() {
++// ModifyPlan forces replacement when a nested block changes (see
++// providerutil.RequiresReplaceNested).
++func (r *domainCertificatesResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
++	providerutil.RequiresReplaceNested(req, resp, "clone", "csr", "existing", "letsencrypt")
++}
++
+ func (r *domainCertificatesResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+ 	var plan DomainCertificatesModel
+ 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 diff --git a/internal/provider/resource_region_vpcs/region_vpcs_resource.go b/internal/provider/resource_region_vpcs/region_vpcs_resource.go
 index 7cabba1..e7378cd 100644
 --- a/internal/provider/resource_region_vpcs/region_vpcs_resource.go
@@ -333,29 +271,40 @@ index 0000000..778bba5
 +		t.Errorf("missing subnets should be null, got %q", m.Subnets.ValueString())
 +	}
 +}
-diff --git a/internal/provider/resource_security_rules/security_rules_resource_gen.go b/internal/provider/resource_security_rules/security_rules_resource_gen.go
-index 76e22a2..993a88a 100644
---- a/internal/provider/resource_security_rules/security_rules_resource_gen.go
-+++ b/internal/provider/resource_security_rules/security_rules_resource_gen.go
-@@ -149,6 +149,13 @@ func (t CredentialsType) String() string {
- }
- 
- func (t CredentialsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewCredentialsValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewCredentialsValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
 diff --git a/internal/provider/resource_servers/servers_resource.go b/internal/provider/resource_servers/servers_resource.go
-index 8cb5c23..e07d6fe 100644
+index 8cb5c23..f193327 100644
 --- a/internal/provider/resource_servers/servers_resource.go
 +++ b/internal/provider/resource_servers/servers_resource.go
-@@ -71,7 +71,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
+@@ -23,6 +23,7 @@ var (
+ 	_ resource.Resource                = (*serversResource)(nil)
+ 	_ resource.ResourceWithConfigure   = (*serversResource)(nil)
+ 	_ resource.ResourceWithImportState = (*serversResource)(nil)
++	_ resource.ResourceWithModifyPlan  = (*serversResource)(nil)
+ )
+ 
+ // NewServersResource returns a new servers resource.
+@@ -53,7 +54,6 @@ func (r *serversResource) Schema(ctx context.Context, _ resource.SchemaRequest,
+ 		"name", "cloud_provider", "type", "ubuntu_version",
+ 		"add_key_to_source_control", "credential_id", "database", "database_type",
+ 		"php_version", "recipe_id", "tags", "team_id",
+-		"akamai", "aws", "custom", "hetzner", "laravel", "ocean2", "vultr",
+ 	)
+ 
+ 	providerutil.UseStateForUnknown(s.Attributes, "id", "server")
+@@ -62,6 +62,12 @@ func (r *serversResource) Schema(ctx context.Context, _ resource.SchemaRequest,
+ 	resp.Schema = s
+ }
+ 
++// ModifyPlan forces replacement when a nested block changes (see
++// providerutil.RequiresReplaceNested).
++func (r *serversResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
++	providerutil.RequiresReplaceNested(req, resp, "akamai", "aws", "custom", "hetzner", "laravel", "ocean2", "vultr")
++}
++
+ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+ 	var plan ServersModel
+ 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+@@ -71,7 +77,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
  
  	body := map[string]any{
  		"name":           plan.Name.ValueString(),
@@ -364,7 +313,7 @@ index 8cb5c23..e07d6fe 100644
  		"type":           plan.Type.ValueString(),
  		"ubuntu_version": plan.UbuntuVersion.ValueString(),
  	}
-@@ -133,6 +133,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
+@@ -133,6 +139,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
  
  	data.apply(&plan)
  	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -372,108 +321,6 @@ index 8cb5c23..e07d6fe 100644
  }
  
  func (r *serversResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-diff --git a/internal/provider/resource_servers/servers_resource_gen.go b/internal/provider/resource_servers/servers_resource_gen.go
-index 11f67ae..7b2698b 100644
---- a/internal/provider/resource_servers/servers_resource_gen.go
-+++ b/internal/provider/resource_servers/servers_resource_gen.go
-@@ -405,6 +405,13 @@ func (t AkamaiType) String() string {
- }
- 
- func (t AkamaiType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewAkamaiValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewAkamaiValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -784,6 +791,13 @@ func (t AwsType) String() string {
- }
- 
- func (t AwsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewAwsValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewAwsValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -1328,6 +1342,13 @@ func (t CustomType) String() string {
- }
- 
- func (t CustomType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewCustomValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewCustomValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -1872,6 +1893,13 @@ func (t HetznerType) String() string {
- }
- 
- func (t HetznerType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewHetznerValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewHetznerValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -2361,6 +2389,13 @@ func (t LaravelType) String() string {
- }
- 
- func (t LaravelType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewLaravelValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewLaravelValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -2795,6 +2830,13 @@ func (t Ocean2Type) String() string {
- }
- 
- func (t Ocean2Type) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewOcean2ValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewOcean2ValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -3284,6 +3326,13 @@ func (t VultrType) String() string {
- }
- 
- func (t VultrType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewVultrValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewVultrValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
 diff --git a/internal/provider/resource_sites/sites_resource.go b/internal/provider/resource_sites/sites_resource.go
 index 1b5a2fc..9e96da1 100644
 --- a/internal/provider/resource_sites/sites_resource.go
@@ -566,76 +413,12 @@ index 1b5a2fc..9e96da1 100644
 +	}
 +	body[key] = v.ValueString()
 +}
-diff --git a/internal/provider/resource_sites/sites_resource_gen.go b/internal/provider/resource_sites/sites_resource_gen.go
-index 2e6b91c..8fc194d 100644
---- a/internal/provider/resource_sites/sites_resource_gen.go
-+++ b/internal/provider/resource_sites/sites_resource_gen.go
-@@ -417,6 +417,13 @@ func (t MaintenanceModeType) String() string {
- }
- 
- func (t MaintenanceModeType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewMaintenanceModeValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewMaintenanceModeValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -796,6 +803,13 @@ func (t SharedPathsType) String() string {
- }
- 
- func (t SharedPathsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewSharedPathsValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewSharedPathsValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-diff --git a/internal/provider/resource_teams/teams_resource_gen.go b/internal/provider/resource_teams/teams_resource_gen.go
-index ed94361..0111a83 100644
---- a/internal/provider/resource_teams/teams_resource_gen.go
-+++ b/internal/provider/resource_teams/teams_resource_gen.go
-@@ -123,6 +123,13 @@ func (t InvitesType) String() string {
- }
- 
- func (t InvitesType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewInvitesValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewInvitesValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
-@@ -502,6 +509,13 @@ func (t UsersType) String() string {
- }
- 
- func (t UsersType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
-+	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
-+	if in.IsNull() {
-+		return NewUsersValueNull(), nil
-+	}
-+	if in.IsUnknown() {
-+		return NewUsersValueUnknown(), nil
-+	}
- 	var diags diag.Diagnostics
- 
- 	attributes := in.Attributes()
 diff --git a/internal/provider/servers_create_test.go b/internal/provider/servers_create_test.go
 new file mode 100644
-index 0000000..e1a0ff5
+index 0000000..b66e131
 --- /dev/null
 +++ b/internal/provider/servers_create_test.go
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,119 @@
 +package provider
 +
 +import (
@@ -646,6 +429,7 @@ index 0000000..e1a0ff5
 +	"testing"
 +
 +	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
++	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 +)
 +
 +// forgeServer is a server as Forge's organization API returns it after create.
@@ -686,7 +470,7 @@ index 0000000..e1a0ff5
 +					t.Errorf("create body includes unset %q: %v", unused, body)
 +				}
 +			}
-+			if o, _ := body["ocean2"].(map[string]any); o["region_id"] != "syd1" || o["size_id"] != "s-1vcpu-1gb" || len(o) != 2 {
++			if o, _ := body["ocean2"].(map[string]any); o["region_id"] != "syd1" || (o["size_id"] != "s-1vcpu-1gb" && o["size_id"] != "s-1vcpu-2gb") || len(o) != 2 {
 +				t.Errorf("unexpected ocean2 block: %v", body["ocean2"])
 +			}
 +			w.WriteHeader(http.StatusAccepted)
@@ -702,7 +486,8 @@ index 0000000..e1a0ff5
 +	}))
 +	defer forge.Close()
 +
-+	config := fmt.Sprintf(`
++	cfg := func(size string) string {
++		return fmt.Sprintf(`
 +provider "laravelforge" {
 +  endpoint  = %q
 +  api_token = "test"
@@ -719,10 +504,12 @@ index 0000000..e1a0ff5
 +
 +  ocean2 = {
 +    region_id = "syd1"
-+    size_id   = "s-1vcpu-1gb"
++    size_id   = %q
 +  }
 +}
-+`, forge.URL)
++`, forge.URL, size)
++	}
++	config := cfg("s-1vcpu-1gb")
 +
 +	resource.UnitTest(t, resource.TestCase{
 +		ProtoV6ProviderFactories: protoV6ProviderFactories,
@@ -738,6 +525,15 @@ index 0000000..e1a0ff5
 +			{
 +				Config:   config,
 +				PlanOnly: true, // fails if the second plan wants any change
++			},
++			{
++				// Changing a nested provider block (no update endpoint) replaces the server.
++				Config: cfg("s-1vcpu-2gb"),
++				ConfigPlanChecks: resource.ConfigPlanChecks{
++					PreApply: []plancheck.PlanCheck{
++						plancheck.ExpectResourceAction("laravelforge_servers.spike", plancheck.ResourceActionDestroyBeforeCreate),
++					},
++				},
 +			},
 +		},
 +	})
@@ -960,19 +756,42 @@ index 0000000..e6955ea
 +	}
 +}
 diff --git a/internal/providerutil/providerutil.go b/internal/providerutil/providerutil.go
-index 2e86991..0fa3935 100644
+index 2e86991..79b8ed5 100644
 --- a/internal/providerutil/providerutil.go
 +++ b/internal/providerutil/providerutil.go
-@@ -5,6 +5,8 @@ package providerutil
- import (
- 	"context"
- 	"fmt"
+@@ -12,15 +12,17 @@ import (
+ 
+ 	"github.com/hashicorp/terraform-plugin-framework/attr"
+ 	"github.com/hashicorp/terraform-plugin-framework/diag"
++	"github.com/hashicorp/terraform-plugin-framework/path"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 +	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+ 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 +	"github.com/hashicorp/terraform-plugin-go/tftypes"
- 	"net/http"
- 	"strconv"
- 	"strings"
-@@ -337,3 +339,23 @@ func ParseID(id string, parts int) ([]string, error) {
+ 	"github.com/madewithlove/terraform-provider-laravelforge/internal/forge"
+ )
+ 
+@@ -123,8 +125,10 @@ func RequiresReplace(attrs map[string]schema.Attribute, names ...string) {
+ 			a.PlanModifiers = append(a.PlanModifiers, setplanmodifier.RequiresReplace())
+ 			attrs[name] = a
+ 		case schema.SingleNestedAttribute:
+-			a.PlanModifiers = append(a.PlanModifiers, objectplanmodifier.RequiresReplace())
+-			attrs[name] = a
++			// No plan modifier: the generated custom object types can't convert an
++			// unknown or null object back ("<field> is missing from object"), which
++			// every plan modifier on the attribute triggers. Resources call
++			// RequiresReplaceNested from ModifyPlan for these attributes instead.
+ 		}
+ 	}
+ }
+@@ -337,3 +341,50 @@ func ParseID(id string, parts int) ([]string, error) {
  func ParseInt64(s string) (int64, error) {
  	return strconv.ParseInt(s, 10, 64)
  }
@@ -995,4 +814,31 @@ index 2e86991..0fa3935 100644
 +	}
 +	state.Raw = raw
 +	return diags
++}
++
++// RequiresReplaceNested forces replacement when any of the named single nested
++// attributes changes. It compares the raw plan and state values, so it works
++// with the generated custom object types (see RequiresReplace). Call it from
++// the resource's ModifyPlan.
++func RequiresReplaceNested(req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, names ...string) {
++	// Nothing to replace on create or destroy.
++	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
++		return
++	}
++	for _, name := range names {
++		p := tftypes.NewAttributePath().WithAttributeName(name)
++		planned, _, err := tftypes.WalkAttributePath(req.Plan.Raw, p)
++		if err != nil {
++			continue
++		}
++		prior, _, err := tftypes.WalkAttributePath(req.State.Raw, p)
++		if err != nil {
++			continue
++		}
++		pv, ok1 := planned.(tftypes.Value)
++		sv, ok2 := prior.(tftypes.Value)
++		if ok1 && ok2 && !pv.Equal(sv) {
++			resp.RequiresReplace = append(resp.RequiresReplace, path.Root(name))
++		}
++	}
 +}
