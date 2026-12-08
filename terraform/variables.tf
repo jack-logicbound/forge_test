@@ -20,6 +20,13 @@ variable "forge_api_token" {
   default     = ""
 }
 
+variable "forge_ci_token" {
+  description = "Forge token for app repo CI (.env sync and deploys). Scopes: server:view, site:manage-environment, site:manage-deploys. Ideally a dedicated Forge service user."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "spaces_access_key" {
   description = "Spaces key the DB droplets use to upload backups (scope it to the backup bucket)."
   type        = string

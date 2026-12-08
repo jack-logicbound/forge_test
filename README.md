@@ -9,9 +9,15 @@ This repo is a working model of how Astra would run hosting, small enough for a 
 
 **A new project starts here.** Add a `module` block to `terraform/apps.tf` and merge. Terraform
 then creates the app's repo from a template, with the standard CI pipeline, a protected `main`,
-a `production` environment and the Forge deploy URL already set, plus the Forge server and
+a `production` environment holding the deploy settings and `.env` values, plus the Forge server and
 site (Forge still builds the droplet), a private DB droplet reachable only from that app, and the
 Cloudflare edge. Developers clone a repo that is secure and deployable from day one.
+
+**Nobody edits Forge to configure an app.** The site's `.env` is generated on every deploy from
+the app repo's `production` environment: each `ENV_*` secret or variable becomes a line
+(`ENV_STRIPE_SECRET` → `STRIPE_SECRET`). Terraform sets the infrastructure values (database,
+Redis, `APP_KEY`, URL); developers add their own as secrets or variables. Forge stays the place to
+read deploy logs and roll back.
 
 Forge still creates every app droplet and keeps its deployment log. Terraform drives Forge
 through the community provider
@@ -28,6 +34,7 @@ terraform/
   modules/app/           everything one app needs: github.tf, forge.tf, main.tf (DB, firewalls), cloudflare.tf
 forge/recipe-baseline.sh baseline hardening, run by Forge when it provisions a server
 app-ci/ci.yml            standard pipeline written into every new app repo
+app-ci/forge-deploy.sh   its deploy step: writes the .env through Forge's API, deploys, waits
 scripts/restore-test.sh  proves a backup restores
 ```
 
@@ -36,6 +43,7 @@ scripts/restore-test.sh  proves a backup restores
 | | Notes |
 |---|---|
 | Forge Hobby, GitHub, DigitalOcean | You have these. Hobby allows one server, so the lab runs one app |
+| **Two Forge API tokens** | One for Terraform. One for app CI with only `server:view`, `site:manage-environment`, `site:manage-deploys` |
 | **Spare domain on Cloudflare (Free plan)** | Don't use a production domain |
 | **Sample Laravel app repo, marked as a template** | New app repos are created from it (step 1) |
 | **GitHub fine-grained token** for Terraform | Resource owner: you. All repositories. Read and write: Administration, Contents, Environments, Secrets, Variables, Workflows |
@@ -60,7 +68,8 @@ op run --env-file=secrets.env -- terraform plan
 
 ## Step 0: preflight
 
-1. Forge: create an **organisation API token** and check Hobby allows API access:
+1. Forge (Profile → API): create the **Terraform token**, and the **CI token** with only the three
+   scopes above. Check Hobby allows API access:
    `curl -s -H "Authorization: Bearer $TOKEN" https://forge.laravel.com/api/orgs`.
    **If not, set `manage_forge = false`** and create the server and site in Forge by hand, with the
    server named `astra-lab`; everything else still works.
@@ -93,8 +102,9 @@ op run --env-file=secrets.env -- terraform apply
 ```
 
 This creates the VPC and baseline recipe, then the `astra-lab` app:
-- a new **`astra-lab` repo** from the template, with `ci.yml`, the `protect-main` ruleset, the
-  `production` environment (main only), the `FORGE_DEPLOY_URL` secret and `APP_HOSTNAME`;
+- a new **`astra-lab` repo** from the template, with `ci.yml` and `forge-deploy.sh`, the
+  `protect-main` ruleset, and the `production` environment (main only) holding `FORGE_API_TOKEN`,
+  the Forge IDs, and the `ENV_*` values for the database, Redis, `APP_KEY` and URL;
 - the **Forge server** (Forge creates the droplet in the VPC and runs the baseline recipe) and
   **site** (push-to-deploy off, isolated user, zero-downtime);
 - the **DB droplet**, the **firewalls**, and the **Cloudflare** tunnel, DNS and Access apps.
@@ -109,28 +119,35 @@ sites are the provider's least-tested resources).
 
 ## Step 3: app talks to the private DB, and only checked code deploys
 
-1. Paste the DB settings into the site's environment in Forge:
-   `terraform output -json env_snippets | jq -r .lab`, passwords from
-   `terraform output -json app_secrets | jq -r .lab.db_password` (and `.redis_password`).
-   **`.env` stays manual**: the provider has no resource for it.
-2. In the new app repo, open a PR adding Cloudflare as a trusted proxy in `bootstrap/app.php`:
-   `->withMiddleware(fn ($m) => $m->trustProxies(at: '*'))`. Checks run; merge it. CI deploys
-   through Forge and the smoke check passes. Migrations and seed run on the DB droplet.
-3. Open PRs that must be blocked: a failing test; bad formatting; `eval($_GET['x']);` in a
+1. In the new repo, open Settings → Environments → production: the `ENV_*` variables and secrets
+   are there. As a developer would, add a secret `ENV_LAB_SECRET` with an awkward value such as
+   `p"a$s w#rd`, and a variable `ENV_MAIL_MAILER` = `log`.
+2. Open a PR adding Cloudflare as a trusted proxy in `bootstrap/app.php`:
+   `->withMiddleware(fn ($m) => $m->trustProxies(at: '*'))`. Checks run; merge it. The deploy job
+   writes the `.env` through Forge's API, deploys, waits for Forge to report `finished`, then the
+   smoke check passes. Migrations and seed run on the DB droplet.
+3. Check the `.env` in Forge (site → Environment): it matches GitHub, with the Forge defaults gone.
+   On the server (add your key in Forge for the site's isolated user, then SSH from your admin
+   IP), in the site's directory: `php artisan tinker --execute 'echo env("LAB_SECRET");'` prints
+   the exact value (proves the quoting).
+4. Change something in Forge's Environment tab, then merge any PR: the deploy puts GitHub's
+   version back. **No `.env` editing in Forge.**
+5. Open PRs that must be blocked: a failing test; bad formatting; `eval($_GET['x']);` in a
    controller; `composer require guzzlehttp/guzzle:7.4.0`; a fake `AKIA...` key; one that removes
    the `if:` on the deploy job (must not deploy: `production` only allows `main`).
-4. Try `git push origin main` and a force push: both rejected.
-5. From your Mac: `nc -vz <db public IP> 3306` times out.
+6. Try `git push origin main` and a force push: both rejected.
+7. From your Mac: `nc -vz <db public IP> 3306` times out.
 
-**Record:** each bad PR blocked by the right check; the clean merge deployed; how Forge's history
-shows CI deploys (trigger URL, not a named user).
+**Record:** `.env` fully generated from GitHub; special characters intact; each bad PR blocked by
+the right check; a failed Forge deploy fails the CI job; how Forge's history shows API deploys
+(Forge's deployment record has the commit and its author, not who triggered it).
 
 ## Step 4: switch this repo to GitOps
 
 From here, infrastructure changes go through PRs to this repo; nobody applies from a laptop.
 
 1. **Repository secrets** (Settings → Secrets and variables → Actions), used by plan and drift:
-   `TF_VAR_DO_TOKEN`, `TF_VAR_CLOUDFLARE_API_TOKEN`, `TF_VAR_FORGE_API_TOKEN`,
+   `TF_VAR_DO_TOKEN`, `TF_VAR_CLOUDFLARE_API_TOKEN`, `TF_VAR_FORGE_API_TOKEN`, `TF_VAR_FORGE_CI_TOKEN`,
    `INFRA_GITHUB_TOKEN`, `STATE_ACCESS_KEY_ID`, `STATE_SECRET_ACCESS_KEY` (and
    `TF_VAR_SPACES_ACCESS_KEY` / `TF_VAR_SPACES_SECRET_KEY` for backups). Use read-only tokens where
    the service offers them (DigitalOcean and Cloudflare do; check Forge).
@@ -192,12 +209,13 @@ Set up before step 2 if you can: the DB droplet's first-boot setup only runs onc
    `terraform/`, or apply locally) and push-to-deploy is off again.
 2. **Rebuild:** `terraform apply -replace=module.lab.laravelforge_servers.app` (locally, as a
    deliberate break-glass action). Forge recreates the server and site from code. Check for an
-   orphaned old droplet, re-paste `.env`, deploy from CI. **Time it.**
+   orphaned old droplet. The new server and site IDs flow into the app repo's variables
+   automatically; re-run the app's last deploy job and the `.env` comes back with it. **Time it.**
 3. **New project:** read the commented `module "billing"` block in `apps.tf`. On Hobby you can't
    add a second server; to see the full flow, take a one-month paid Forge plan, uncomment it and
    open a PR.
 
-**Record:** drift detected and corrected; rebuild time end to end; every manual step (expect `.env`).
+**Record:** drift detected and corrected; rebuild time end to end; every manual step left.
 
 ## Teardown
 
@@ -215,12 +233,24 @@ tokens created for the lab.
 - **Provider maturity:** `madewithlove/laravelforge` is a small community provider. The registry
   serves 1.0.0; 1.0.1 to 1.1.0 (site import fixes) are on GitHub only. Servers and sites are its
   least-tested resources. `manage_forge = false` is the fallback.
-- **`.env` is not managed** by the provider; it stays a manual step in Forge.
+- **`.env` comes from GitHub on every deploy.** Changes made in Forge's Environment tab are
+  overwritten. A changed `ENV_*` value takes effect on the next deploy (re-run the deploy job to
+  apply one without a code change). Make sure the site's deploy script restarts queue workers.
+- **Who can set `ENV_*` secrets:** environment secrets need repo admin (or the owner, on a personal
+  account). Decide who that is per app; the alternative is routing them through the infra repo.
+- **The CI Forge token is organisation-wide:** Forge scopes tokens by ability, not by site, so the
+  token in each app repo could rewrite any site's `.env` or deploy any site. It sits in the
+  `production` environment (main only, protected), but per-site tokens or one Forge organisation
+  per environment would shrink that. Ideally it belongs to a dedicated Forge service user.
+- **Secret drift isn't visible:** GitHub never returns secret values, so Terraform can't detect a
+  hand-edited Terraform-owned secret (`ENV_DB_PASSWORD`, `ENV_REDIS_PASSWORD`, `ENV_APP_KEY`).
+  Don't set those names by hand. Existing apps: set `manage_app_key = false` and add their
+  current key as `ENV_APP_KEY`.
 - **The standard `ci.yml` is written once** when an app repo is created. Later changes to it reach
   existing apps as normal PRs; enforcing one workflow centrally needs GitHub Enterprise.
 - **Existing apps** come in with `terraform import` (repo, Forge server and site), then get
   tightened in later PRs, so nothing changes on the day of the move.
-- **Deploy attribution:** the trigger URL shows a trigger-URL deployment in Forge, not a person.
+- **Deploy attribution:** Forge records each deployment's commit and author, not who triggered it.
   The PR, approver and CI run are in GitHub.
 - **Secrets in state:** DB passwords, tunnel tokens and deploy URLs are in the state file (private
   bucket) and the tunnel token also sits in a Forge recipe. Production needs a scoped, encrypted

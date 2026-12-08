@@ -29,9 +29,12 @@ locals {
     cloudflare_zone_id      = var.cloudflare_zone_id
     admin_emails            = var.admin_emails
     github_owner            = var.github_owner
-    ci_workflow             = file("${path.module}/../app-ci/ci.yml")
-    backup_bucket           = var.backup_bucket
-    backup_age_recipient    = var.backup_age_recipient
+    ci_files = {
+      ".github/workflows/ci.yml"        = file("${path.module}/../app-ci/ci.yml")
+      ".github/scripts/forge-deploy.sh" = file("${path.module}/../app-ci/forge-deploy.sh")
+    }
+    backup_bucket        = var.backup_bucket
+    backup_age_recipient = var.backup_age_recipient
   }
 
   backup_credentials = {

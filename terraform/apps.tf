@@ -9,6 +9,7 @@ module "lab" {
   platform = local.platform
 
   backup_credentials = local.backup_credentials
+  forge_ci_token     = var.forge_ci_token
 
   name                = "astra-lab"
   hostname            = "app.${var.zone_name}"
@@ -30,6 +31,7 @@ module "lab" {
 #   source             = "./modules/app"
 #   platform           = local.platform
 #   backup_credentials = local.backup_credentials
+#   forge_ci_token     = var.forge_ci_token
 #
 #   name                = "billing"
 #   hostname            = "billing.${var.zone_name}"

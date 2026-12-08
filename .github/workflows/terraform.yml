@@ -47,6 +47,7 @@ jobs:
       TF_VAR_do_token: ${{ secrets.TF_VAR_DO_TOKEN }}
       TF_VAR_cloudflare_api_token: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
       TF_VAR_forge_api_token: ${{ secrets.TF_VAR_FORGE_API_TOKEN }}
+      TF_VAR_forge_ci_token: ${{ secrets.TF_VAR_FORGE_CI_TOKEN }}
       TF_VAR_spaces_access_key: ${{ secrets.TF_VAR_SPACES_ACCESS_KEY }}
       TF_VAR_spaces_secret_key: ${{ secrets.TF_VAR_SPACES_SECRET_KEY }}
       GITHUB_TOKEN: ${{ secrets.INFRA_GITHUB_TOKEN }}
@@ -116,6 +117,7 @@ jobs:
       TF_VAR_do_token: ${{ secrets.TF_VAR_DO_TOKEN }}
       TF_VAR_cloudflare_api_token: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
       TF_VAR_forge_api_token: ${{ secrets.TF_VAR_FORGE_API_TOKEN }}
+      TF_VAR_forge_ci_token: ${{ secrets.TF_VAR_FORGE_CI_TOKEN }}
       TF_VAR_spaces_access_key: ${{ secrets.TF_VAR_SPACES_ACCESS_KEY }}
       TF_VAR_spaces_secret_key: ${{ secrets.TF_VAR_SPACES_SECRET_KEY }}
       GITHUB_TOKEN: ${{ secrets.INFRA_GITHUB_TOKEN }}
@@ -148,6 +150,7 @@ jobs:
       TF_VAR_do_token: ${{ secrets.TF_VAR_DO_TOKEN }}
       TF_VAR_cloudflare_api_token: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
       TF_VAR_forge_api_token: ${{ secrets.TF_VAR_FORGE_API_TOKEN }}
+      TF_VAR_forge_ci_token: ${{ secrets.TF_VAR_FORGE_CI_TOKEN }}
       TF_VAR_spaces_access_key: ${{ secrets.TF_VAR_SPACES_ACCESS_KEY }}
       TF_VAR_spaces_secret_key: ${{ secrets.TF_VAR_SPACES_SECRET_KEY }}
       GITHUB_TOKEN: ${{ secrets.INFRA_GITHUB_TOKEN }}

@@ -18,10 +18,17 @@ variable "platform" {
     cloudflare_zone_id      = string
     admin_emails            = list(string)
     github_owner            = string
-    ci_workflow             = string # standard app pipeline, written into each new app repo
-    backup_bucket           = string # "" = no backups
+    ci_files                = map(string) # path in app repo => content, written at creation
+    backup_bucket           = string      # "" = no backups
     backup_age_recipient    = string
   })
+}
+
+variable "forge_ci_token" {
+  description = "Forge API token the app repo CI uses to write the .env and deploy (scopes: server:view, site:manage-environment, site:manage-deploys)."
+  type        = string
+  sensitive   = true
+  default     = ""
 }
 
 variable "backup_credentials" {
@@ -135,4 +142,11 @@ variable "db_size" {
 variable "db_image" {
   type    = string
   default = "ubuntu-24-04-x64"
+}
+
+# ---------------------------------------------------------------- .env
+variable "manage_app_key" {
+  description = "true: Terraform generates APP_KEY. Set false for an existing app and add its key as the ENV_APP_KEY secret by hand (changing the key breaks encrypted data and sessions)."
+  type        = bool
+  default     = true
 }
