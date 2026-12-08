@@ -17,3 +17,12 @@ terraform/tfplan
 terraform/plan.txt
 terraform/plan.json
 **/.terraform/
+
+# Spike: local state
+spike/**/.terraform/
+spike/**/*.tfstate
+spike/**/*.tfstate.*
+
+# Patched provider build output
+provider-patch/bin/
+spike/**/*.tfplan

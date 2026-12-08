@@ -1,0 +1,106 @@
+# Forge spike from GitHub Actions: build the patched Forge provider, then plan, apply or destroy
+# spike/forge-only. Run it by hand: Actions -> Forge spike -> Run workflow.
+#
+# Setup (once):
+#   Repository secrets   FORGE_API_TOKEN, STATE_ACCESS_KEY_ID, STATE_SECRET_ACCESS_KEY
+#   Repository variable  STATE_BUCKET (private Spaces bucket in syd1)
+#   Environment          "spike" (optional: add yourself as required reviewer for apply/destroy)
+name: Forge spike
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to run
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-spike-state
+  cancel-in-progress: false
+
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    environment: spike
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: spike/forge-only
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_VAR_forge_api_token: ${{ secrets.FORGE_API_TOKEN }}
+      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_SECRET_ACCESS_KEY }}
+      STATE_BUCKET: ${{ vars.STATE_BUCKET }}
+      ORG: jack-bfh
+      CREDENTIAL: "333356"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build the patched Forge provider
+        working-directory: provider-patch
+        run: |
+          ./build.sh
+          echo "TF_CLI_CONFIG_FILE=$PWD/bin/dev.tfrc" >> "$GITHUB_ENV"
+
+      - name: Init (remote state in Spaces)
+        run: |
+          : "${STATE_BUCKET:?set the STATE_BUCKET repository variable}"
+          terraform init -backend-config=backend.hcl -backend-config="bucket=$STATE_BUCKET"
+
+      # Resources created by earlier local runs: bring them into the shared state instead of
+      # creating duplicates (Forge can't delete VPCs, and DigitalOcean VPC names are unique).
+      - name: Adopt existing VPC and recipe
+        if: inputs.action != 'destroy'
+        run: |
+          api() { curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" "https://forge.laravel.com/api/orgs/$ORG$1"; }
+          state="$(terraform state list)"
+          if ! grep -q '^laravelforge_region_vpcs.spike$' <<<"$state"; then
+            vpc="$(api "/server-credentials/$CREDENTIAL/regions/syd1/vpcs" | jq -r '.data[] | select(.attributes.name == "astra-spike-vpc") | .id' | head -1)"
+            [ -n "$vpc" ] && terraform import laravelforge_region_vpcs.spike "$ORG/$CREDENTIAL/syd1/$vpc"
+          fi
+          if ! grep -q '^laravelforge_recipes.baseline$' <<<"$state"; then
+            recipe="$(api "/recipes" | jq -r '.data[] | select(.attributes.name == "spike-baseline") | .id' | head -1)"
+            [ -n "$recipe" ] && terraform import laravelforge_recipes.baseline "$ORG/$recipe"
+          fi
+          terraform state list
+
+      - name: Plan
+        if: inputs.action == 'plan'
+        run: terraform plan -no-color -lock-timeout=5m
+
+      - name: Apply
+        if: inputs.action == 'apply'
+        run: terraform apply -auto-approve -no-color -lock-timeout=5m
+
+      - name: Destroy (server, site, worker, recipe; the VPC stays)
+        if: inputs.action == 'destroy'
+        run: terraform destroy -auto-approve -no-color -lock-timeout=5m
+
+      - name: Summary
+        if: always() && inputs.action != 'plan'
+        run: |
+          {
+            echo "### Forge spike: ${{ inputs.action }}"
+            echo '```'
+            terraform state list || true
+            terraform output 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Forge recipe: baseline hardening for a Forge-managed app server. Runs as root via Forge.
-# Pushed and run by `forge_sync.py apply` (stored in Forge as "baseline-hardening").
+# Managed by Terraform (laravelforge_recipes) and run on each server by Forge.
 # Safe to re-run.
 set -euo pipefail
 
@@ -23,7 +23,7 @@ APT::Periodic::Unattended-Upgrade "1";
 EOF
 
 # --- cloudflared (Cloudflare Tunnel connector). The tunnel token is installed separately
-#     by `forge_sync.py install-tunnel`, so it is never stored in this recipe.
+#     by its own recipe run, so it is never stored in this recipe.
 mkdir -p --mode=0755 /usr/share/keyrings
 curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
 echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \

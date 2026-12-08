@@ -1,0 +1,22 @@
+#!/bin/bash
+# Deploy the spike site exactly as app CI would: write its .env through Forge's API, deploy,
+# wait for Forge's result. Uses app-ci/forge-deploy.sh with a minimal .env for laravel/laravel.
+#   FORGE_API_TOKEN=... ./deploy.sh
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${FORGE_API_TOKEN:?set FORGE_API_TOKEN}"
+
+export FORGE_ORG="${FORGE_ORG:-jack-bfh}"
+export FORGE_SERVER_ID="$(terraform output -raw server_id)"
+export FORGE_SITE_ID="$(terraform output -raw site_id)"
+
+# Stand-ins for the production environment's ENV_* secrets and variables.
+APP_KEY="base64:$(openssl rand -base64 32)"
+export ENV_SECRETS_JSON="$(jq -n --arg k "$APP_KEY" '{ENV_APP_KEY: $k, ENV_SPIKE_SECRET: "p\"a$s w#rd"}')"
+export ENV_VARS_JSON='{"ENV_APP_NAME":"astra-spike","ENV_APP_ENV":"production","ENV_APP_DEBUG":"false","ENV_DB_CONNECTION":"sqlite","ENV_SESSION_DRIVER":"file","ENV_CACHE_STORE":"file","ENV_QUEUE_CONNECTION":"sync"}'
+
+bash ../../app-ci/forge-deploy.sh
+
+SITE="$(terraform output -raw site_name)"
+echo "Checking https://$SITE/up"
+curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "https://$SITE/up" || curl -sS -o /dev/null -w "http only: HTTP %{http_code}\n" "http://$SITE/up"

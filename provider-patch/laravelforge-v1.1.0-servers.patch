@@ -1,0 +1,520 @@
+diff --git a/internal/provider/resource_deployments/deployments_resource_gen.go b/internal/provider/resource_deployments/deployments_resource_gen.go
+index dd606a3..d95f153 100644
+--- a/internal/provider/resource_deployments/deployments_resource_gen.go
++++ b/internal/provider/resource_deployments/deployments_resource_gen.go
+@@ -139,6 +139,13 @@ func (t CommitType) String() string {
+ }
+ 
+ func (t CommitType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewCommitValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewCommitValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+diff --git a/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go b/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go
+index 557b223..6bc7c4b 100644
+--- a/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go
++++ b/internal/provider/resource_domain_certificates/domain_certificates_resource_gen.go
+@@ -273,6 +273,13 @@ func (t CloneType) String() string {
+ }
+ 
+ func (t CloneType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewCloneValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewCloneValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -597,6 +604,13 @@ func (t CsrType) String() string {
+ }
+ 
+ func (t CsrType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewCsrValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewCsrValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -1251,6 +1265,13 @@ func (t ExistingType) String() string {
+ }
+ 
+ func (t ExistingType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewExistingValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewExistingValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -1630,6 +1651,13 @@ func (t LetsencryptType) String() string {
+ }
+ 
+ func (t LetsencryptType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewLetsencryptValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewLetsencryptValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+diff --git a/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go b/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go
+index 5df2b81..78b13e1 100644
+--- a/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go
++++ b/internal/provider/resource_firewall_rules/firewall_rules_resource_gen.go
+@@ -129,6 +129,13 @@ func (t IpAddressType) String() string {
+ }
+ 
+ func (t IpAddressType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewIpAddressValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewIpAddressValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	if diags.HasError() {
+diff --git a/internal/provider/resource_region_vpcs/region_vpcs_resource.go b/internal/provider/resource_region_vpcs/region_vpcs_resource.go
+index 7cabba1..e7378cd 100644
+--- a/internal/provider/resource_region_vpcs/region_vpcs_resource.go
++++ b/internal/provider/resource_region_vpcs/region_vpcs_resource.go
+@@ -5,8 +5,10 @@ package resource_region_vpcs
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"fmt"
+ 	"net/http"
++	"strings"
+ 
+ 	"github.com/hashicorp/terraform-plugin-framework/path"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource"
+@@ -139,9 +141,9 @@ func (r *regionVpcsResource) ImportState(ctx context.Context, req resource.Impor
+ type regionVpcData struct {
+ 	ID         string `json:"id"`
+ 	Attributes struct {
+-		Name      string  `json:"name"`
+-		CidrBlock *string `json:"cidr_block"`
+-		Subnets   *string `json:"subnets"`
++		Name      string          `json:"name"`
++		CidrBlock *string         `json:"cidr_block"`
++		Subnets   json.RawMessage `json:"subnets"` // Forge returns an array; stored as JSON text
+ 	} `json:"attributes"`
+ }
+ 
+@@ -155,8 +157,8 @@ func (d *regionVpcData) apply(m *RegionVpcsModel) {
+ 	} else {
+ 		m.CidrBlock = types.StringNull()
+ 	}
+-	if d.Attributes.Subnets != nil {
+-		m.Subnets = types.StringValue(*d.Attributes.Subnets)
++	if s := strings.TrimSpace(string(d.Attributes.Subnets)); s != "" && s != "null" {
++		m.Subnets = types.StringValue(s)
+ 	} else {
+ 		m.Subnets = types.StringNull()
+ 	}
+diff --git a/internal/provider/resource_region_vpcs/region_vpcs_subnets_test.go b/internal/provider/resource_region_vpcs/region_vpcs_subnets_test.go
+new file mode 100644
+index 0000000..778bba5
+--- /dev/null
++++ b/internal/provider/resource_region_vpcs/region_vpcs_subnets_test.go
+@@ -0,0 +1,31 @@
++package resource_region_vpcs
++
++import (
++	"encoding/json"
++	"testing"
++)
++
++// Forge returns subnets as an array; decoding must not fail (it left a created VPC untracked).
++func TestRegionVpcDataSubnetsArray(t *testing.T) {
++	for _, tc := range []struct{ body, want string }{
++		{`{"id":"c7ae","attributes":{"name":"v","cidr_block":null,"subnets":[]}}`, "[]"},
++		{`{"id":"c7ae","attributes":{"name":"v","subnets":[{"id":"s1"}]}}`, `[{"id":"s1"}]`},
++	} {
++		var d regionVpcData
++		if err := json.Unmarshal([]byte(tc.body), &d); err != nil {
++			t.Fatalf("unmarshal %s: %s", tc.body, err)
++		}
++		var m RegionVpcsModel
++		d.apply(&m)
++		if m.Subnets.ValueString() != tc.want || m.VpcId.ValueString() != "c7ae" {
++			t.Errorf("got subnets %q vpc_id %q", m.Subnets.ValueString(), m.VpcId.ValueString())
++		}
++	}
++	var d regionVpcData
++	_ = json.Unmarshal([]byte(`{"id":"x","attributes":{"name":"v"}}`), &d)
++	var m RegionVpcsModel
++	d.apply(&m)
++	if !m.Subnets.IsNull() {
++		t.Errorf("missing subnets should be null, got %q", m.Subnets.ValueString())
++	}
++}
+diff --git a/internal/provider/resource_security_rules/security_rules_resource_gen.go b/internal/provider/resource_security_rules/security_rules_resource_gen.go
+index 76e22a2..993a88a 100644
+--- a/internal/provider/resource_security_rules/security_rules_resource_gen.go
++++ b/internal/provider/resource_security_rules/security_rules_resource_gen.go
+@@ -149,6 +149,13 @@ func (t CredentialsType) String() string {
+ }
+ 
+ func (t CredentialsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewCredentialsValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewCredentialsValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+diff --git a/internal/provider/resource_servers/servers_resource.go b/internal/provider/resource_servers/servers_resource.go
+index 8cb5c23..bb81d93 100644
+--- a/internal/provider/resource_servers/servers_resource.go
++++ b/internal/provider/resource_servers/servers_resource.go
+@@ -15,6 +15,7 @@ import (
+ 	"github.com/hashicorp/terraform-plugin-framework/path"
+ 	"github.com/hashicorp/terraform-plugin-framework/resource"
+ 	"github.com/hashicorp/terraform-plugin-framework/types"
++	"github.com/hashicorp/terraform-plugin-go/tftypes"
+ 	"github.com/madewithlove/terraform-provider-laravelforge/internal/forge"
+ 	"github.com/madewithlove/terraform-provider-laravelforge/internal/providerutil"
+ )
+@@ -71,7 +72,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
+ 
+ 	body := map[string]any{
+ 		"name":           plan.Name.ValueString(),
+-		"cloud_provider": plan.CloudProvider.ValueString(),
++		"provider":       plan.CloudProvider.ValueString(), // the API field is "provider"
+ 		"type":           plan.Type.ValueString(),
+ 		"ubuntu_version": plan.UbuntuVersion.ValueString(),
+ 	}
+@@ -133,6 +134,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
+ 
+ 	data.apply(&plan)
+ 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
++	nullUnknowns(resp)
+ }
+ 
+ func (r *serversResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+@@ -271,3 +273,22 @@ func int64OrNull(v *int64) types.Int64 {
+ 	}
+ 	return types.Int64Value(*v)
+ }
++
++// nullUnknowns replaces every value still unknown after create with null.
++// Optional+Computed inputs that weren't configured (the unused cloud-provider
++// blocks, database_type, team_id, nested ocean2 fields, ...) are not returned by
++// the API, and Terraform rejects a state that still holds unknown values after
++// apply, which would leave the new server untracked.
++func nullUnknowns(resp *resource.CreateResponse) {
++	raw, err := tftypes.Transform(resp.State.Raw, func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
++		if !v.IsKnown() {
++			return tftypes.NewValue(v.Type(), nil), nil
++		}
++		return v, nil
++	})
++	if err != nil {
++		resp.Diagnostics.AddError("Unable to finalise server state", err.Error())
++		return
++	}
++	resp.State.Raw = raw
++}
+diff --git a/internal/provider/resource_servers/servers_resource_gen.go b/internal/provider/resource_servers/servers_resource_gen.go
+index 11f67ae..7b2698b 100644
+--- a/internal/provider/resource_servers/servers_resource_gen.go
++++ b/internal/provider/resource_servers/servers_resource_gen.go
+@@ -405,6 +405,13 @@ func (t AkamaiType) String() string {
+ }
+ 
+ func (t AkamaiType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewAkamaiValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewAkamaiValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -784,6 +791,13 @@ func (t AwsType) String() string {
+ }
+ 
+ func (t AwsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewAwsValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewAwsValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -1328,6 +1342,13 @@ func (t CustomType) String() string {
+ }
+ 
+ func (t CustomType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewCustomValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewCustomValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -1872,6 +1893,13 @@ func (t HetznerType) String() string {
+ }
+ 
+ func (t HetznerType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewHetznerValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewHetznerValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -2361,6 +2389,13 @@ func (t LaravelType) String() string {
+ }
+ 
+ func (t LaravelType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewLaravelValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewLaravelValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -2795,6 +2830,13 @@ func (t Ocean2Type) String() string {
+ }
+ 
+ func (t Ocean2Type) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewOcean2ValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewOcean2ValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -3284,6 +3326,13 @@ func (t VultrType) String() string {
+ }
+ 
+ func (t VultrType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewVultrValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewVultrValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+diff --git a/internal/provider/resource_sites/sites_resource_gen.go b/internal/provider/resource_sites/sites_resource_gen.go
+index 2e6b91c..8fc194d 100644
+--- a/internal/provider/resource_sites/sites_resource_gen.go
++++ b/internal/provider/resource_sites/sites_resource_gen.go
+@@ -417,6 +417,13 @@ func (t MaintenanceModeType) String() string {
+ }
+ 
+ func (t MaintenanceModeType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewMaintenanceModeValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewMaintenanceModeValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -796,6 +803,13 @@ func (t SharedPathsType) String() string {
+ }
+ 
+ func (t SharedPathsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewSharedPathsValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewSharedPathsValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+diff --git a/internal/provider/resource_teams/teams_resource_gen.go b/internal/provider/resource_teams/teams_resource_gen.go
+index ed94361..0111a83 100644
+--- a/internal/provider/resource_teams/teams_resource_gen.go
++++ b/internal/provider/resource_teams/teams_resource_gen.go
+@@ -123,6 +123,13 @@ func (t InvitesType) String() string {
+ }
+ 
+ func (t InvitesType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewInvitesValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewInvitesValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+@@ -502,6 +509,13 @@ func (t UsersType) String() string {
+ }
+ 
+ func (t UsersType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
++	// Unset Optional+Computed nested blocks arrive null or unknown with no attributes.
++	if in.IsNull() {
++		return NewUsersValueNull(), nil
++	}
++	if in.IsUnknown() {
++		return NewUsersValueUnknown(), nil
++	}
+ 	var diags diag.Diagnostics
+ 
+ 	attributes := in.Attributes()
+diff --git a/internal/provider/servers_create_test.go b/internal/provider/servers_create_test.go
+new file mode 100644
+index 0000000..e1a0ff5
+--- /dev/null
++++ b/internal/provider/servers_create_test.go
+@@ -0,0 +1,106 @@
++package provider
++
++import (
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
++)
++
++// forgeServer is a server as Forge's organization API returns it after create.
++const forgeServer = `{"data": {"id": "1048576", "type": "servers", "attributes": {
++  "name": "astra-spike",
++  "ip_address": "203.0.113.20",
++  "private_ip_address": "10.10.0.5",
++  "region": "syd1",
++  "size": "s-1vcpu-1gb",
++  "is_ready": false,
++  "revoked": false,
++  "ssh_port": 22,
++  "php_cli_version": "php84",
++  "timezone": "UTC",
++  "created_at": "2026-12-08T01:00:00.000000Z",
++  "updated_at": "2026-12-08T01:00:00.000000Z"
++}}}`
++
++// Creating a DigitalOcean server with only the ocean2 block configured plans,
++// applies without leaving unknown values in state, sends only the configured
++// provider block, and then plans no changes (no replacement loop).
++func TestServersCreateOcean2(t *testing.T) {
++	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		switch r.Method + " " + r.URL.Path {
++		case "POST /orgs/example/servers":
++			var body map[string]any
++			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
++				t.Errorf("decode create body: %s", err)
++			}
++			if body["provider"] != "ocean2" {
++				t.Errorf("create body provider = %v, want ocean2", body["provider"])
++			}
++			if _, ok := body["cloud_provider"]; ok {
++				t.Errorf("create body uses cloud_provider; the API field is provider")
++			}
++			for _, unused := range []string{"akamai", "aws", "custom", "hetzner", "laravel", "vultr", "database_type", "team_id"} {
++				if _, ok := body[unused]; ok {
++					t.Errorf("create body includes unset %q: %v", unused, body)
++				}
++			}
++			if o, _ := body["ocean2"].(map[string]any); o["region_id"] != "syd1" || o["size_id"] != "s-1vcpu-1gb" || len(o) != 2 {
++				t.Errorf("unexpected ocean2 block: %v", body["ocean2"])
++			}
++			w.WriteHeader(http.StatusAccepted)
++			_, _ = w.Write([]byte(forgeServer))
++		case "GET /orgs/example/servers/1048576":
++			_, _ = w.Write([]byte(forgeServer))
++		case "DELETE /orgs/example/servers/1048576":
++			w.WriteHeader(http.StatusAccepted)
++		default:
++			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
++			http.NotFound(w, r)
++		}
++	}))
++	defer forge.Close()
++
++	config := fmt.Sprintf(`
++provider "laravelforge" {
++  endpoint  = %q
++  api_token = "test"
++}
++
++resource "laravelforge_servers" "spike" {
++  organization   = "example"
++  name           = "astra-spike"
++  type           = "web"
++  cloud_provider = "ocean2"
++  credential_id  = "333356"
++  ubuntu_version = "24.04"
++  php_version    = "php84"
++
++  ocean2 = {
++    region_id = "syd1"
++    size_id   = "s-1vcpu-1gb"
++  }
++}
++`, forge.URL)
++
++	resource.UnitTest(t, resource.TestCase{
++		ProtoV6ProviderFactories: protoV6ProviderFactories,
++		Steps: []resource.TestStep{
++			{
++				Config: config,
++				Check: resource.ComposeTestCheckFunc(
++					resource.TestCheckResourceAttr("laravelforge_servers.spike", "id", "1048576"),
++					resource.TestCheckResourceAttr("laravelforge_servers.spike", "ip_address", "203.0.113.20"),
++					resource.TestCheckNoResourceAttr("laravelforge_servers.spike", "aws"),
++				),
++			},
++			{
++				Config:   config,
++				PlanOnly: true, // fails if the second plan wants any change
++			},
++		},
++	})
++}

@@ -5,6 +5,7 @@
 #   Repository secrets      used by plan and drift (ideally read-only tokens)
 #   "infrastructure" env    same secret names with write tokens, required reviewers, branch main
 #   Repository variable     TFVARS = contents of terraform.tfvars (only because this lab repo is public)
+#   Repository variable     INFRA_ENABLED = true (jobs are skipped until then)
 name: Infrastructure
 
 on:
@@ -37,7 +38,7 @@ defaults:
 
 jobs:
   plan:
-    if: github.event_name == 'pull_request'
+    if: vars.INFRA_ENABLED == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -109,7 +110,7 @@ jobs:
           fi
 
   apply:
-    if: github.event_name == 'push'
+    if: vars.INFRA_ENABLED == 'true' && github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: infrastructure # required reviewers + main only; holds the write tokens
     timeout-minutes: 60         # Forge provisioning takes 10-15 minutes per server
@@ -143,7 +144,7 @@ jobs:
         run: terraform apply -lock-timeout=5m -no-color tfplan
 
   drift:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: vars.INFRA_ENABLED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

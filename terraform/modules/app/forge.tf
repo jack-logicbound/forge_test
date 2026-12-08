@@ -11,7 +11,7 @@ resource "laravelforge_servers" "app" {
   count          = var.platform.manage_forge ? 1 : 0
   organization   = var.platform.forge_organization
   name           = var.name
-  type           = "app"
+  type           = "web" # nginx + PHP only: an "app" server would also install MySQL/Redis locally
   cloud_provider = "ocean2"
   credential_id  = var.platform.forge_do_credential_id
   ubuntu_version = var.ubuntu_version
