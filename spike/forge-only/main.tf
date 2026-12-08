@@ -2,9 +2,10 @@
 # Creates a VPC, a server (Forge builds the droplet), a site and a queue worker; deploy.sh then
 # writes the .env and deploys through Forge's API.
 #
-# Runs from GitHub Actions: .github/workflows/forge-spike.yml (Actions -> Forge spike -> Run).
-# Needs the patched provider (released versions can't create servers; see provider-patch/).
-# Destroy deletes the server and its droplet; the VPC stays (Forge's API can't delete VPCs).
+# Runs from GitHub Actions as one shot: .github/workflows/forge-spike.yml creates everything,
+# deploys, checks drift and in-place changes, then always destroys. Needs the patched provider
+# (released versions can't create servers; see provider-patch/). Destroy deletes the server and
+# its droplet; the VPC stays (Forge's API can't delete VPCs) and the next run adopts it.
 
 terraform {
   required_version = ">= 1.6"
@@ -15,10 +16,8 @@ terraform {
     }
   }
 
-  # Shared state in a private Spaces bucket, so GitHub Actions and your laptop see the same thing:
-  #   terraform init -backend-config=backend.hcl -backend-config="bucket=<bucket>"
-  # Credentials: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY = a Spaces key for that bucket.
-  backend "s3" {}
+  # Local state: the spike runs create -> test -> destroy in one GitHub Actions run, so state only
+  # needs to live for that run. The full GitOps setup needs a remote backend.
 }
 
 variable "forge_api_token" {

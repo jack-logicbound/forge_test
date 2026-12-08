@@ -1,33 +1,30 @@
-# Forge spike from GitHub Actions: build the patched Forge provider, then plan, apply or destroy
-# spike/forge-only. Run it by hand: Actions -> Forge spike -> Run workflow.
+# Forge spike, one shot: in a single run, Terraform creates a Forge server (Forge builds the
+# droplet), site and queue worker; CI writes the .env and deploys; the run checks drift detection
+# and an in-place change; then it ALWAYS destroys everything (the VPC stays: Forge's API can't
+# delete VPCs, and the next run adopts it). State only lives on the runner for this run.
 #
-# Setup (once):
-#   Repository secrets   FORGE_API_TOKEN, STATE_ACCESS_KEY_ID, STATE_SECRET_ACCESS_KEY
-#   Repository variable  STATE_BUCKET (private Spaces bucket in syd1)
-#   Environment          "spike" (optional: add yourself as required reviewer for apply/destroy)
+# Run it: Actions -> Forge spike -> Run workflow. Results are in the run summary.
+# Setup: repository secret FORGE_API_TOKEN. Optional: environment "spike" with you as required
+# reviewer, so every run waits for your approval.
+#
+# If a run is killed before its destroy step, delete server "astra-spike" in Forge by hand.
 name: Forge spike
 
 on:
   workflow_dispatch:
-    inputs:
-      action:
-        description: What to run
-        type: choice
-        options: [plan, apply, destroy]
-        default: plan
 
 permissions:
   contents: read
 
 concurrency:
-  group: forge-spike-state
+  group: forge-spike
   cancel-in-progress: false
 
 jobs:
   spike:
     runs-on: ubuntu-latest
     environment: spike
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: spike/forge-only
@@ -36,9 +33,6 @@ jobs:
       TF_INPUT: "false"
       TF_VAR_forge_api_token: ${{ secrets.FORGE_API_TOKEN }}
       FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.STATE_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_SECRET_ACCESS_KEY }}
-      STATE_BUCKET: ${{ vars.STATE_BUCKET }}
       ORG: jack-bfh
       CREDENTIAL: "333356"
     steps:
@@ -57,50 +51,103 @@ jobs:
       - name: Build the patched Forge provider
         working-directory: provider-patch
         run: |
+          : "${FORGE_API_TOKEN:?add the FORGE_API_TOKEN repository secret}"
           ./build.sh
           echo "TF_CLI_CONFIG_FILE=$PWD/bin/dev.tfrc" >> "$GITHUB_ENV"
 
-      - name: Init (remote state in Spaces)
-        run: |
-          : "${STATE_BUCKET:?set the STATE_BUCKET repository variable}"
-          terraform init -backend-config=backend.hcl -backend-config="bucket=$STATE_BUCKET"
+      - name: Init
+        run: terraform init
 
-      # Resources created by earlier local runs: bring them into the shared state instead of
-      # creating duplicates (Forge can't delete VPCs, and DigitalOcean VPC names are unique).
+      # Left over from earlier runs: adopt instead of duplicating (DigitalOcean VPC names are unique).
       - name: Adopt existing VPC and recipe
-        if: inputs.action != 'destroy'
         run: |
           api() { curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" "https://forge.laravel.com/api/orgs/$ORG$1"; }
-          state="$(terraform state list)"
-          if ! grep -q '^laravelforge_region_vpcs.spike$' <<<"$state"; then
-            vpc="$(api "/server-credentials/$CREDENTIAL/regions/syd1/vpcs" | jq -r '.data[] | select(.attributes.name == "astra-spike-vpc") | .id' | head -1)"
-            [ -n "$vpc" ] && terraform import laravelforge_region_vpcs.spike "$ORG/$CREDENTIAL/syd1/$vpc"
+          vpc="$(api "/server-credentials/$CREDENTIAL/regions/syd1/vpcs" | jq -r '.data[] | select(.attributes.name == "astra-spike-vpc") | .id' | head -1)"
+          if [ -n "$vpc" ]; then terraform import laravelforge_region_vpcs.spike "$ORG/$CREDENTIAL/syd1/$vpc"; fi
+          recipe="$(api "/recipes" | jq -r '.data[] | select(.attributes.name == "spike-baseline") | .id' | head -1)"
+          if [ -n "$recipe" ]; then terraform import laravelforge_recipes.baseline "$ORG/$recipe"; fi
+          if [ -n "$(api /servers | jq -r '.data[] | select(.attributes.name == "astra-spike") | .id')" ]; then
+            echo "::error::A server named astra-spike already exists in Forge (left by an earlier run). Delete it first."
+            exit 1
           fi
-          if ! grep -q '^laravelforge_recipes.baseline$' <<<"$state"; then
-            recipe="$(api "/recipes" | jq -r '.data[] | select(.attributes.name == "spike-baseline") | .id' | head -1)"
-            [ -n "$recipe" ] && terraform import laravelforge_recipes.baseline "$ORG/$recipe"
-          fi
-          terraform state list
 
-      - name: Plan
-        if: inputs.action == 'plan'
-        run: terraform plan -no-color -lock-timeout=5m
-
-      - name: Apply
-        if: inputs.action == 'apply'
-        run: terraform apply -auto-approve -no-color -lock-timeout=5m
-
-      - name: Destroy (server, site, worker, recipe; the VPC stays)
-        if: inputs.action == 'destroy'
-        run: terraform destroy -auto-approve -no-color -lock-timeout=5m
-
-      - name: Summary
-        if: always() && inputs.action != 'plan'
+      - name: 1. Terraform creates the server, site and worker
+        id: apply
+        timeout-minutes: 45
         run: |
-          {
-            echo "### Forge spike: ${{ inputs.action }}"
-            echo '```'
-            terraform state list || true
-            terraform output 2>/dev/null || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          start=$(date +%s)
+          terraform apply -auto-approve -no-color
+          echo "- ✅ **Apply:** server, site and queue worker created in $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record a failed apply
+        if: failure() && steps.apply.outcome == 'failure'
+        run: echo "- ❌ **Apply failed:** see the '1. Terraform creates…' step log (Forge's provisioning errors are printed there)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 2. Write .env and deploy through Forge's API
+        id: deploy
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set +e
+          out="$(bash deploy.sh 2>&1)"; rc=$?; echo "$out"
+          site="$(terraform output -raw site_name)"
+          if [ $rc -eq 0 ]; then
+            echo "- ✅ **Deploy:** .env written and deployed; https://$site/up → $(tail -1 <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ❌ **Deploy:** failed (see step log)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $rc
+
+      # Simulate someone changing the site in Forge's UI, then see whether Terraform notices.
+      - name: 3. Drift check (push-to-deploy turned on in Forge)
+        id: drift
+        continue-on-error: true
+        run: |
+          server="$(terraform output -raw server_id)"; site="$(terraform output -raw site_id)"
+          curl -fsS -X POST -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
+            "https://forge.laravel.com/api/orgs/$ORG/servers/$server/sites/$site/deployments/push-to-deploy" > /dev/null
+          sleep 10
+          code=0; terraform plan -no-color -detailed-exitcode || code=$?
+          if [ $code -eq 2 ]; then
+            terraform apply -auto-approve -no-color
+            after=0; terraform plan -no-color -detailed-exitcode || after=$?
+            echo "- ✅ **Drift:** detected; apply put it back (plan afterwards: exit $after)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ $code -eq 0 ]; then
+            echo "- ❌ **Drift:** NOT detected: plan showed no changes after push-to-deploy was turned on in Forge" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          else
+            echo "- ❌ **Drift:** plan errored (exit $code)" >> "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+
+      - name: 4. In-place change (queue workers 1 -> 2)
+        id: inplace
+        continue-on-error: true
+        run: |
+          terraform plan -no-color -var queue_workers=2 -out=inplace.tfplan
+          action="$(terraform show -json inplace.tfplan | jq -r '[.resource_changes[] | select(.address == "laravelforge_background_processes.queue") | .change.actions | join("/")] | first // "no-op"')"
+          if [ "$action" = "update" ]; then
+            terraform apply -auto-approve -no-color inplace.tfplan
+            echo "- ✅ **In-place change:** worker count updated without replacement" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ⚠️ **In-place change:** Terraform plans \`$action\` for the worker (not an in-place update)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 5. Destroy everything (always)
+        if: always() && steps.apply.outcome != 'skipped'
+        timeout-minutes: 15
+        run: |
+          if terraform destroy -auto-approve -no-color; then
+            echo "- ✅ **Destroy:** server, site, worker and recipe removed (VPC kept for the next run)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ❌ **Destroy failed:** delete server astra-spike in Forge by hand" >> "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+
+      - name: Confirm nothing is left running
+        if: always()
+        run: |
+          left="$(curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" "https://forge.laravel.com/api/orgs/$ORG/servers" | jq -r '[.data[] | select(.attributes.name == "astra-spike")] | length')"
+          if [ "$left" = "0" ]; then
+            echo "- ✅ **Teardown confirmed:** no astra-spike server in Forge" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ❌ **astra-spike still exists in Forge:** delete it by hand" >> "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
