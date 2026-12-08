@@ -125,6 +125,9 @@ resource "laravelforge_sites" "spike" {
   # deploy check reaches the site through the server's IP with this Host header.
   name        = "astra-spike.example.com"
   domain_mode = "custom"
+  # Required by Forge for custom domains (not marked required in its spec).
+  www_redirect_type         = "none" # from-www | to-www | none
+  allow_wildcard_subdomains = "false"
 
   source_control_provider       = "github"
   repository                    = var.repository
