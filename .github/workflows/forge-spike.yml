@@ -104,8 +104,13 @@ jobs:
         continue-on-error: true
         run: |
           server="$(terraform output -raw server_id)"; site="$(terraform output -raw site_id)"
-          curl -fsS -X POST -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
-            "https://forge.laravel.com/api/orgs/$ORG/servers/$server/sites/$site/deployments/push-to-deploy" > /dev/null
+          # Documented site update endpoint (the push-to-deploy endpoint returned HTTP 500 in run 5).
+          curl -fsS -X PUT -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
+            -H "Content-Type: application/json" -d '{"push_to_deploy": true}' \
+            "https://forge.laravel.com/api/orgs/$ORG/servers/$server/sites/$site" > /dev/null
+          echo "Forge now reports push_to_deploy/quick_deploy as:"
+          curl -fsS -H "Authorization: Bearer $FORGE_API_TOKEN" -H "Accept: application/json" \
+            "https://forge.laravel.com/api/orgs/$ORG/sites/$site" | jq -c '.data.attributes | {quick_deploy, push_to_deploy}'
           sleep 10
           code=0; terraform plan -no-color -detailed-exitcode || code=$?
           if [ $code -eq 2 ]; then

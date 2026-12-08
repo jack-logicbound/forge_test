@@ -11,6 +11,8 @@
 #      boolean (Forge rejects the string "false").
 #   6. Queue workers: Forge's response has no name (or startsecs/stopsignal/stopwaitsecs), and the
 #      provider blanked the configured name after create ("inconsistent result after apply").
+#   7. Drift: site refresh kept configured values for push_to_deploy, php_version and branch, so
+#      changes made in Forge's UI never showed in a plan. Refresh now reads them from Forge.
 # Output: ./bin/terraform-provider-laravelforge and ./bin/dev.tfrc. Use it with:
 #   export TF_CLI_CONFIG_FILE="$PWD/provider-patch/bin/dev.tfrc"
 # (with dev_overrides, skip `terraform init` for this provider; Terraform warns that it's in use)

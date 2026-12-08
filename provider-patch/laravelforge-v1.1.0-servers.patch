@@ -475,7 +475,7 @@ index 11f67ae..7b2698b 100644
  
  	attributes := in.Attributes()
 diff --git a/internal/provider/resource_sites/sites_resource.go b/internal/provider/resource_sites/sites_resource.go
-index 1b5a2fc..ea2f1ae 100644
+index 1b5a2fc..9e96da1 100644
 --- a/internal/provider/resource_sites/sites_resource.go
 +++ b/internal/provider/resource_sites/sites_resource.go
 @@ -8,6 +8,7 @@ import (
@@ -503,7 +503,16 @@ index 1b5a2fc..ea2f1ae 100644
  }
  
  func (r *sitesResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-@@ -228,6 +230,7 @@ func (r *sitesResource) Update(ctx context.Context, req resource.UpdateRequest,
+@@ -188,6 +190,8 @@ func (r *sitesResource) Read(ctx context.Context, req resource.ReadRequest, resp
+ 	// type is required, so it is only ever null right after an import.
+ 	if state.Type.IsNull() {
+ 		data.applyImported(&state)
++	} else {
++		data.applyDrift(&state)
+ 	}
+ 	data.apply(&state)
+ 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+@@ -228,6 +232,7 @@ func (r *sitesResource) Update(ctx context.Context, req resource.UpdateRequest,
  
  	data.apply(&plan)
  	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -511,7 +520,34 @@ index 1b5a2fc..ea2f1ae 100644
  }
  
  func (r *sitesResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-@@ -440,3 +443,18 @@ func getBool(attrs map[string]any, key string) types.Bool {
+@@ -369,6 +374,26 @@ func (d *siteData) applyImported(m *SitesModel) {
+ 	m.ZeroDowntimeDeployments = getBool(attrs, "zero_downtime_deployments")
+ }
+ 
++// applyDrift refreshes the settings Forge's site update endpoint changes in
++// place (push to deploy, PHP version, branch) from what Forge reports, so a
++// change made in Forge's UI shows up as drift in the next plan and apply puts it
++// back. Values Forge omits or returns in a form the schema doesn't accept keep
++// their state value.
++func (d *siteData) applyDrift(m *SitesModel) {
++	attrs := d.Attributes
++	if v, ok := attrs["quick_deploy"].(bool); ok {
++		m.PushToDeploy = types.BoolValue(v)
++	}
++	if v := phpVersion(attrs["php_version"]); v != "" {
++		m.PhpVersion = types.StringValue(v)
++	}
++	if repo, ok := attrs["repository"].(map[string]any); ok {
++		if b, ok := repo["branch"].(string); ok && b != "" {
++			m.Branch = types.StringValue(b)
++		}
++	}
++}
++
+ // sourceControlHosts maps the source control providers whose repository input
+ // is "owner/name" to the host Forge's repository url points at.
+ var sourceControlHosts = map[string]string{"github": "github.com", "gitlab": "gitlab.com", "bitbucket": "bitbucket.org"}
+@@ -440,3 +465,18 @@ func getBool(attrs map[string]any, key string) types.Bool {
  	}
  	return types.BoolNull()
  }
@@ -800,6 +836,128 @@ index 0000000..3e49830
 +			},
 +		},
 +	})
++}
+diff --git a/internal/provider/sites_drift_test.go b/internal/provider/sites_drift_test.go
+new file mode 100644
+index 0000000..e6955ea
+--- /dev/null
++++ b/internal/provider/sites_drift_test.go
+@@ -0,0 +1,116 @@
++package provider
++
++import (
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"testing"
++
++	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
++	"github.com/hashicorp/terraform-plugin-testing/plancheck"
++)
++
++// A change made in Forge (push to deploy turned on in its UI) shows up as drift
++// in the next plan, apply puts it back through the update endpoint, and the plan
++// after that is empty.
++func TestSitesPushToDeployDrift(t *testing.T) {
++	var mu sync.Mutex
++	quickDeploy, created := false, false
++	site := func() string {
++		mu.Lock()
++		defer mu.Unlock()
++		return fmt.Sprintf(`{"data": {"id": "2505182", "type": "sites", "attributes": {
++  "name": "report.example.com", "status": "installed", "user": "forge",
++  "php_version": "PHP 8.4", "quick_deploy": %t, "isolated": false,
++  "repository": {"provider": "GitHub", "url": "https://github.com/example/report", "branch": "main", "status": "installed"},
++  "zero_downtime_deployments": false, "app_type": "Laravel"
++}}}`, quickDeploy)
++	}
++
++	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		switch r.Method + " " + r.URL.Path {
++		case "GET /orgs/example/servers/292302/sites":
++			mu.Lock()
++			c := created
++			mu.Unlock()
++			if c {
++				_, _ = w.Write([]byte(`{"data": [{"id": "2505182", "type": "sites", "attributes": {"name": "report.example.com"}}]}`))
++			} else {
++				_, _ = w.Write([]byte(`{"data": []}`))
++			}
++		case "POST /orgs/example/servers/292302/sites":
++			mu.Lock()
++			created = true
++			mu.Unlock()
++			w.WriteHeader(http.StatusAccepted)
++		case "GET /orgs/example/sites/2505182":
++			_, _ = w.Write([]byte(site()))
++		case "PUT /orgs/example/servers/292302/sites/2505182":
++			var body map[string]any
++			_ = json.NewDecoder(r.Body).Decode(&body)
++			if v, ok := body["push_to_deploy"].(bool); ok {
++				mu.Lock()
++				quickDeploy = v
++				mu.Unlock()
++			}
++			w.WriteHeader(http.StatusAccepted)
++		case "DELETE /orgs/example/servers/292302/sites/2505182":
++			w.WriteHeader(http.StatusAccepted)
++		default:
++			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
++			http.NotFound(w, r)
++		}
++	}))
++	defer forge.Close()
++
++	config := fmt.Sprintf(`
++provider "laravelforge" {
++  endpoint  = %q
++  api_token = "test"
++}
++
++resource "laravelforge_sites" "report" {
++  organization                  = "example"
++  server                        = "292302"
++  type                          = "laravel"
++  name                          = "report.example.com"
++  domain_mode                   = "custom"
++  www_redirect_type             = "none"
++  allow_wildcard_subdomains     = "false"
++  source_control_provider       = "github"
++  repository                    = "example/report"
++  branch                        = "main"
++  php_version                   = "php84"
++  install_composer_dependencies = true
++  zero_downtime_deployments     = false
++  push_to_deploy                = false
++  is_isolated                   = false
++}
++`, forge.URL)
++
++	resource.UnitTest(t, resource.TestCase{
++		ProtoV6ProviderFactories: protoV6ProviderFactories,
++		Steps: []resource.TestStep{
++			{Config: config},
++			{
++				// Someone turns push to deploy on in Forge's UI.
++				PreConfig: func() { mu.Lock(); quickDeploy = true; mu.Unlock() },
++				Config:    config,
++				ConfigPlanChecks: resource.ConfigPlanChecks{
++					PreApply: []plancheck.PlanCheck{
++						plancheck.ExpectResourceAction("laravelforge_sites.report", plancheck.ResourceActionUpdate),
++					},
++				},
++				Check: resource.TestCheckResourceAttr("laravelforge_sites.report", "push_to_deploy", "false"),
++			},
++			{Config: config, PlanOnly: true}, // drift corrected: nothing left to change
++		},
++	})
++	mu.Lock()
++	defer mu.Unlock()
++	if quickDeploy {
++		t.Error("apply did not turn push to deploy back off in Forge")
++	}
 +}
 diff --git a/internal/providerutil/providerutil.go b/internal/providerutil/providerutil.go
 index 2e86991..0fa3935 100644
