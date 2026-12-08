@@ -6,6 +6,9 @@
 #      result and the new server was left untracked (and billed).
 #   3. Create sent the cloud provider as "cloud_provider"; Forge's API requires "provider" (HTTP 422).
 #   4. Region VPCs: Forge returns subnets as an array; decoding failed after the VPC was created.
+#   5. Sites and queue workers had the same unknown-after-create problem as servers (a shared
+#      NullUnknowns helper now resolves them), and allow_wildcard_subdomains is sent as a JSON
+#      boolean (Forge rejects the string "false").
 # Output: ./bin/terraform-provider-laravelforge and ./bin/dev.tfrc. Use it with:
 #   export TF_CLI_CONFIG_FILE="$PWD/provider-patch/bin/dev.tfrc"
 # (with dev_overrides, skip `terraform init` for this provider; Terraform warns that it's in use)

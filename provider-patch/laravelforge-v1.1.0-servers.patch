@@ -1,3 +1,98 @@
+diff --git a/internal/provider/background_processes_create_test.go b/internal/provider/background_processes_create_test.go
+new file mode 100644
+index 0000000..10d19f0
+--- /dev/null
++++ b/internal/provider/background_processes_create_test.go
+@@ -0,0 +1,69 @@
++package provider
++
++import (
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++
++	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
++)
++
++const forgeWorker = `{"data": {"id": "77", "type": "backgroundProcesses", "attributes": {
++  "name": "queue-worker", "command": "php artisan queue:work", "user": "forge",
++  "directory": "/home/forge/report.example.com/current", "processes": 1,
++  "status": "installing", "created_at": "2026-12-08T01:00:00.000000Z"
++}}}`
++
++// Creating a worker without the optional supervisor settings applies without
++// unknown values left in state and then plans no changes.
++func TestBackgroundProcessesCreate(t *testing.T) {
++	var created atomic.Bool
++	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		switch r.Method + " " + r.URL.Path {
++		case "GET /orgs/example/servers/292302/background-processes":
++			if created.Load() {
++				_, _ = w.Write([]byte(`{"data": [{"id": "77", "type": "backgroundProcesses", "attributes": {"name": "queue-worker"}}]}`))
++			} else {
++				_, _ = w.Write([]byte(`{"data": []}`))
++			}
++		case "POST /orgs/example/servers/292302/background-processes":
++			created.Store(true)
++			w.WriteHeader(http.StatusAccepted)
++		case "GET /orgs/example/servers/292302/background-processes/77":
++			_, _ = w.Write([]byte(forgeWorker))
++		case "DELETE /orgs/example/servers/292302/background-processes/77":
++			w.WriteHeader(http.StatusAccepted)
++		default:
++			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
++			http.NotFound(w, r)
++		}
++	}))
++	defer forge.Close()
++
++	config := fmt.Sprintf(`
++provider "laravelforge" {
++  endpoint  = %q
++  api_token = "test"
++}
++
++resource "laravelforge_background_processes" "queue" {
++  organization = "example"
++  server       = 292302
++  name         = "queue-worker"
++  user         = "forge"
++  directory    = "/home/forge/report.example.com/current"
++  command      = "php artisan queue:work"
++  processes    = 1
++}
++`, forge.URL)
++
++	resource.UnitTest(t, resource.TestCase{
++		ProtoV6ProviderFactories: protoV6ProviderFactories,
++		Steps: []resource.TestStep{
++			{Config: config, Check: resource.TestCheckResourceAttr("laravelforge_background_processes.queue", "id", "77")},
++			{Config: config, PlanOnly: true},
++		},
++	})
++}
+diff --git a/internal/provider/resource_background_processes/background_processes_resource.go b/internal/provider/resource_background_processes/background_processes_resource.go
+index a630bb4..2817cd2 100644
+--- a/internal/provider/resource_background_processes/background_processes_resource.go
++++ b/internal/provider/resource_background_processes/background_processes_resource.go
+@@ -105,6 +105,7 @@ func (r *backgroundProcessesResource) Create(ctx context.Context, req resource.C
+ 
+ 	data.apply(&plan)
+ 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
++	resp.Diagnostics.Append(providerutil.NullUnknowns(&resp.State)...)
+ }
+ 
+ func (r *backgroundProcessesResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+@@ -156,6 +157,7 @@ func (r *backgroundProcessesResource) Update(ctx context.Context, req resource.U
+ 
+ 	data.apply(&plan)
+ 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
++	resp.Diagnostics.Append(providerutil.NullUnknowns(&resp.State)...)
+ }
+ 
+ func (r *backgroundProcessesResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 diff --git a/internal/provider/resource_deployments/deployments_resource_gen.go b/internal/provider/resource_deployments/deployments_resource_gen.go
 index dd606a3..d95f153 100644
 --- a/internal/provider/resource_deployments/deployments_resource_gen.go
@@ -189,18 +284,10 @@ index 76e22a2..993a88a 100644
  
  	attributes := in.Attributes()
 diff --git a/internal/provider/resource_servers/servers_resource.go b/internal/provider/resource_servers/servers_resource.go
-index 8cb5c23..bb81d93 100644
+index 8cb5c23..e07d6fe 100644
 --- a/internal/provider/resource_servers/servers_resource.go
 +++ b/internal/provider/resource_servers/servers_resource.go
-@@ -15,6 +15,7 @@ import (
- 	"github.com/hashicorp/terraform-plugin-framework/path"
- 	"github.com/hashicorp/terraform-plugin-framework/resource"
- 	"github.com/hashicorp/terraform-plugin-framework/types"
-+	"github.com/hashicorp/terraform-plugin-go/tftypes"
- 	"github.com/madewithlove/terraform-provider-laravelforge/internal/forge"
- 	"github.com/madewithlove/terraform-provider-laravelforge/internal/providerutil"
- )
-@@ -71,7 +72,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
+@@ -71,7 +71,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
  
  	body := map[string]any{
  		"name":           plan.Name.ValueString(),
@@ -209,37 +296,14 @@ index 8cb5c23..bb81d93 100644
  		"type":           plan.Type.ValueString(),
  		"ubuntu_version": plan.UbuntuVersion.ValueString(),
  	}
-@@ -133,6 +134,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
+@@ -133,6 +133,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
  
  	data.apply(&plan)
  	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-+	nullUnknowns(resp)
++	resp.Diagnostics.Append(providerutil.NullUnknowns(&resp.State)...)
  }
  
  func (r *serversResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-@@ -271,3 +273,22 @@ func int64OrNull(v *int64) types.Int64 {
- 	}
- 	return types.Int64Value(*v)
- }
-+
-+// nullUnknowns replaces every value still unknown after create with null.
-+// Optional+Computed inputs that weren't configured (the unused cloud-provider
-+// blocks, database_type, team_id, nested ocean2 fields, ...) are not returned by
-+// the API, and Terraform rejects a state that still holds unknown values after
-+// apply, which would leave the new server untracked.
-+func nullUnknowns(resp *resource.CreateResponse) {
-+	raw, err := tftypes.Transform(resp.State.Raw, func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
-+		if !v.IsKnown() {
-+			return tftypes.NewValue(v.Type(), nil), nil
-+		}
-+		return v, nil
-+	})
-+	if err != nil {
-+		resp.Diagnostics.AddError("Unable to finalise server state", err.Error())
-+		return
-+	}
-+	resp.State.Raw = raw
-+}
 diff --git a/internal/provider/resource_servers/servers_resource_gen.go b/internal/provider/resource_servers/servers_resource_gen.go
 index 11f67ae..7b2698b 100644
 --- a/internal/provider/resource_servers/servers_resource_gen.go
@@ -342,6 +406,62 @@ index 11f67ae..7b2698b 100644
  	var diags diag.Diagnostics
  
  	attributes := in.Attributes()
+diff --git a/internal/provider/resource_sites/sites_resource.go b/internal/provider/resource_sites/sites_resource.go
+index 1b5a2fc..ea2f1ae 100644
+--- a/internal/provider/resource_sites/sites_resource.go
++++ b/internal/provider/resource_sites/sites_resource.go
+@@ -8,6 +8,7 @@ import (
+ 	"fmt"
+ 	"net/http"
+ 	"slices"
++	"strconv"
+ 	"strings"
+ 
+ 	"github.com/hashicorp/terraform-plugin-framework/path"
+@@ -100,7 +101,7 @@ func (r *sitesResource) Create(ctx context.Context, req resource.CreateRequest,
+ 	body := map[string]any{
+ 		"type": plan.Type.ValueString(),
+ 	}
+-	addStr(body, "allow_wildcard_subdomains", plan.AllowWildcardSubdomains)
++	addBoolString(body, "allow_wildcard_subdomains", plan.AllowWildcardSubdomains)
+ 	addStr(body, "branch", plan.Branch)
+ 	addInt(body, "database_id", plan.DatabaseId)
+ 	addStr(body, "database_user_id", plan.DatabaseUserId)
+@@ -165,6 +166,7 @@ func (r *sitesResource) Create(ctx context.Context, req resource.CreateRequest,
+ 
+ 	data.apply(&plan)
+ 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
++	resp.Diagnostics.Append(providerutil.NullUnknowns(&resp.State)...)
+ }
+ 
+ func (r *sitesResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+@@ -228,6 +230,7 @@ func (r *sitesResource) Update(ctx context.Context, req resource.UpdateRequest,
+ 
+ 	data.apply(&plan)
+ 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
++	resp.Diagnostics.Append(providerutil.NullUnknowns(&resp.State)...)
+ }
+ 
+ func (r *sitesResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+@@ -440,3 +443,18 @@ func getBool(attrs map[string]any, key string) types.Bool {
+ 	}
+ 	return types.BoolNull()
+ }
++
++// addBoolString adds a string attribute that Forge validates as a boolean
++// (allow_wildcard_subdomains is typed as a string in the generated schema, but
++// Forge rejects "false" with "must be true or false"). "true"/"false"/"1"/"0"
++// are sent as JSON booleans; anything else is passed through unchanged.
++func addBoolString(body map[string]any, key string, v types.String) {
++	if v.IsNull() || v.IsUnknown() {
++		return
++	}
++	if b, err := strconv.ParseBool(v.ValueString()); err == nil {
++		body[key] = b
++		return
++	}
++	body[key] = v.ValueString()
++}
 diff --git a/internal/provider/resource_sites/sites_resource_gen.go b/internal/provider/resource_sites/sites_resource_gen.go
 index 2e6b91c..8fc194d 100644
 --- a/internal/provider/resource_sites/sites_resource_gen.go
@@ -517,4 +637,136 @@ index 0000000..e1a0ff5
 +			},
 +		},
 +	})
++}
+diff --git a/internal/provider/sites_create_test.go b/internal/provider/sites_create_test.go
+new file mode 100644
+index 0000000..3e49830
+--- /dev/null
++++ b/internal/provider/sites_create_test.go
+@@ -0,0 +1,89 @@
++package provider
++
++import (
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++
++	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
++)
++
++// Creating a custom-domain site sends allow_wildcard_subdomains as a JSON
++// boolean (Forge rejects the string "false"), applies without unknown values
++// left in state, and then plans no changes.
++func TestSitesCreateCustomDomain(t *testing.T) {
++	var created atomic.Bool
++	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		switch r.Method + " " + r.URL.Path {
++		case "GET /orgs/example/servers/292302/sites":
++			if created.Load() {
++				_, _ = w.Write([]byte(`{"data": [{"id": "2505182", "type": "sites", "attributes": {"name": "report.example.com"}}]}`))
++			} else {
++				_, _ = w.Write([]byte(`{"data": []}`))
++			}
++		case "POST /orgs/example/servers/292302/sites":
++			var body map[string]any
++			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
++				t.Errorf("decode create body: %s", err)
++			}
++			if v, ok := body["allow_wildcard_subdomains"].(bool); !ok || v {
++				t.Errorf("allow_wildcard_subdomains = %#v, want JSON false", body["allow_wildcard_subdomains"])
++			}
++			if body["www_redirect_type"] != "none" || body["domain_mode"] != "custom" || body["name"] != "report.example.com" {
++				t.Errorf("unexpected create body: %v", body)
++			}
++			created.Store(true)
++			w.WriteHeader(http.StatusAccepted)
++		case "GET /orgs/example/sites/2505182":
++			_, _ = w.Write([]byte(forgeSite))
++		case "DELETE /orgs/example/servers/292302/sites/2505182":
++			w.WriteHeader(http.StatusAccepted)
++		default:
++			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
++			http.NotFound(w, r)
++		}
++	}))
++	defer forge.Close()
++
++	config := fmt.Sprintf(`
++provider "laravelforge" {
++  endpoint  = %q
++  api_token = "test"
++}
++
++resource "laravelforge_sites" "report" {
++  organization                  = "example"
++  server                        = "292302"
++  type                          = "laravel"
++  name                          = "report.example.com"
++  domain_mode                   = "custom"
++  www_redirect_type             = "none"
++  allow_wildcard_subdomains     = "false"
++  source_control_provider       = "github"
++  repository                    = "example/report"
++  branch                        = "main"
++  php_version                   = "php85"
++  install_composer_dependencies = true
++  zero_downtime_deployments     = false
++  push_to_deploy                = true
++  is_isolated                   = false
++}
++`, forge.URL)
++
++	resource.UnitTest(t, resource.TestCase{
++		ProtoV6ProviderFactories: protoV6ProviderFactories,
++		Steps: []resource.TestStep{
++			{
++				Config: config,
++				Check:  resource.TestCheckResourceAttr("laravelforge_sites.report", "id", "2505182"),
++			},
++			{
++				Config:   config,
++				PlanOnly: true, // fails if the second plan wants any change
++			},
++		},
++	})
++}
+diff --git a/internal/providerutil/providerutil.go b/internal/providerutil/providerutil.go
+index 2e86991..0fa3935 100644
+--- a/internal/providerutil/providerutil.go
++++ b/internal/providerutil/providerutil.go
+@@ -5,6 +5,8 @@ package providerutil
+ import (
+ 	"context"
+ 	"fmt"
++	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
++	"github.com/hashicorp/terraform-plugin-go/tftypes"
+ 	"net/http"
+ 	"strconv"
+ 	"strings"
+@@ -337,3 +339,23 @@ func ParseID(id string, parts int) ([]string, error) {
+ func ParseInt64(s string) (int64, error) {
+ 	return strconv.ParseInt(s, 10, 64)
+ }
++
++// NullUnknowns replaces every value still unknown in state with null. Call it
++// after setting state in Create/Update: Optional+Computed inputs that weren't
++// configured and that the API doesn't return otherwise stay unknown, Terraform
++// rejects the result, and the newly created object is left untracked.
++func NullUnknowns(state *tfsdk.State) diag.Diagnostics {
++	var diags diag.Diagnostics
++	raw, err := tftypes.Transform(state.Raw, func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
++		if !v.IsKnown() {
++			return tftypes.NewValue(v.Type(), nil), nil
++		}
++		return v, nil
++	})
++	if err != nil {
++		diags.AddError("Unable to finalise state", err.Error())
++		return diags
++	}
++	state.Raw = raw
++	return diags
 +}
