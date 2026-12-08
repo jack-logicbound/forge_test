@@ -1,0 +1,83 @@
+#cloud-config
+# Database droplet baseline (Terraform-managed, not Forge).
+# MySQL + Redis bound to the private IP only; access limited to the app droplet.
+# Redis is used as a drop-in stand-in for Valkey (Ubuntu 24.04 ships redis-server).
+package_update: true
+package_upgrade: true
+packages:
+  - mysql-server
+  - redis-server
+  - unattended-upgrades
+%{ if backups_on ~}
+  - rclone
+  - age
+%{ endif ~}
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-hardening.conf
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      X11Forwarding no
+
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+  - path: /etc/mysql/mysql.conf.d/99-private.cnf
+    permissions: "0644"
+    content: |
+      [mysqld]
+      bind-address = __PRIVATE_IP__
+      mysqlx-bind-address = 127.0.0.1
+      local_infile = 0
+
+%{ if backups_on ~}
+  - path: /root/.config/rclone/rclone.conf
+    permissions: "0600"
+    content: |
+      [spaces]
+      type = s3
+      provider = DigitalOcean
+      access_key_id = ${spaces_access_key}
+      secret_access_key = ${spaces_secret_key}
+      endpoint = ${spaces_region}.digitaloceanspaces.com
+      acl = private
+
+  - path: /usr/local/sbin/db-backup.sh
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # Nightly encrypted logical backup to Spaces. Only the age PUBLIC key is on this server.
+      set -euo pipefail
+      STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+      DEST="spaces:${backup_bucket}/db/${db_name}-$STAMP.sql.gz.age"
+      mysqldump --single-transaction --routines --triggers --databases ${db_name} \
+        | gzip -9 \
+        | age -r "${age_recipient}" \
+        | rclone rcat "$DEST"
+      rclone delete --min-age 14d "spaces:${backup_bucket}/db" || true
+      echo "$(date -u) backup ok: $DEST"
+
+  - path: /etc/cron.d/db-backup
+    permissions: "0644"
+    content: |
+      15 2 * * * root /usr/local/sbin/db-backup.sh >> /var/log/db-backup.log 2>&1
+%{ endif ~}
+
+runcmd:
+  - systemctl restart ssh
+  # Bind MySQL and Redis to this droplet's private IP (from DO metadata)
+  - PRIV=$(curl -s http://169.254.169.254/metadata/v1/interfaces/private/0/ipv4/address) && sed -i "s/__PRIVATE_IP__/$PRIV/" /etc/mysql/mysql.conf.d/99-private.cnf
+  - PRIV=$(curl -s http://169.254.169.254/metadata/v1/interfaces/private/0/ipv4/address) && sed -i -E "s/^bind .*/bind 127.0.0.1 $PRIV/" /etc/redis/redis.conf
+  - sed -i -E "s/^#? *requirepass .*/requirepass ${redis_password}/" /etc/redis/redis.conf
+  - sed -i -E "s/^protected-mode .*/protected-mode yes/" /etc/redis/redis.conf
+  - systemctl restart mysql redis-server
+  # App database and a user that can only connect from the app droplet's private IP
+  - mysql -e "CREATE DATABASE IF NOT EXISTS \`${db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+  - mysql -e "CREATE USER IF NOT EXISTS '${db_user}'@'${app_private_ip}' IDENTIFIED BY '${db_password}';"
+  - mysql -e "GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'${app_private_ip}'; FLUSH PRIVILEGES;"

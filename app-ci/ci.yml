@@ -1,0 +1,102 @@
+# Copy to .github/workflows/ci.yml in the sample Laravel app repo.
+# Every PR: tests, lint, SAST, SCA, secrets. Merge to main: gated Forge deploy + smoke check.
+# Make the five check jobs "required" in a branch ruleset on main (see README step 3).
+# For production, pin third-party actions to a commit SHA rather than a tag.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - run: php artisan test
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: vendor/bin/pint --test
+
+  sast:
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - run: semgrep scan --config p/php --config p/secrets --error --metrics=off
+
+  sca:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - name: composer audit
+        run: composer audit --no-interaction --locked
+      - name: npm audit
+        if: hashFiles('package-lock.json') != ''
+        run: npm audit --audit-level=high
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            git /repo --redact --verbose
+
+  deploy:
+    needs: [tests, lint, sast, sca, secrets]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production          # holds the secrets; restrict to main, optionally require approval
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      # From `terraform output -raw forge_deploy_url` (the site's deploy trigger URL).
+      FORGE_DEPLOY_URL: ${{ secrets.FORGE_DEPLOY_URL }}
+      APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
+    steps:
+      # Forge records this as a trigger-URL deployment of the merged commit; the PR, approver
+      # and CI run are in GitHub. To have Forge show a named user instead, call the
+      # organisation API's deployments endpoint with a service-account token (lab step 3).
+      - name: Trigger Forge deployment
+        run: curl -fsS -X POST "$FORGE_DEPLOY_URL" > /dev/null
+
+      - name: Smoke check (Laravel /up health route)
+        run: |
+          sleep 30
+          for i in $(seq 1 20); do
+            curl -fsS "https://$APP_HOSTNAME/up" > /dev/null && { echo "healthy"; exit 0; }
+            sleep 15
+          done
+          echo "Smoke check failed: check Forge's deployment log and redeploy the previous commit" >&2
+          exit 1

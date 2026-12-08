@@ -1,0 +1,13 @@
+# Terraform: state and vars contain secrets
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/terraform.tfvars
+terraform/.terraform.lock.hcl.bak
+crash.log
+
+# App env files
+env/
+
+# Backup keys
+*.key
